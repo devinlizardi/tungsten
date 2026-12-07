@@ -28,7 +28,7 @@ type Item =
 // By name, not position: the "Just merged" bucket comes and goes, shifting the ones below it.
 const bucketId = (b: Bucket) => `bucket-${b.name}`
 const bucketBoxId = (b: Bucket) => `bucket-box-${b.name}`
-// Scoped to the bucket: one PR can sit in two buckets (say review-requested and open),
+// Scoped to the bucket: one PR can sit in two buckets (say in a bucket and in its stack),
 // and each copy needs its own id to be selectable and scrollable on its own.
 const prId = (b: Bucket, pr: PR) => `pr-${b.name}-${prKey(pr)}`
 
@@ -253,7 +253,7 @@ export function App({ repos, load, watch, actions, justMergedMs }: { repos: Repo
                 </text>
               </box>
               {open && b.prs.map(pr => (
-                <PrRow key={prKey(pr)} id={prId(b, pr)} pr={pr} now={now} repoTag={multi ? tag(pr.repo) : undefined} authorW={authorW} titleW={titleW} selected={current?.id === prId(b, pr)} />
+                <PrRow key={prKey(pr)} id={prId(b, pr)} pr={pr} now={now} lead={b.stack !== undefined && pr.stack ? `${pr.stack.position}/${pr.stack.size}` : undefined} repoTag={multi ? tag(pr.repo) : undefined} authorW={authorW} titleW={titleW} selected={current?.id === prId(b, pr)} />
               ))}
             </box>
           )
@@ -275,18 +275,19 @@ export function App({ repos, load, watch, actions, justMergedMs }: { repos: Repo
   )
 }
 
-function PrRow({ id, pr, now, repoTag, authorW, titleW, selected }: { id: string; pr: PR; now: Date; repoTag?: string; authorW: number; titleW: number; selected: boolean }) {
+function PrRow({ id, pr, now, lead, repoTag, authorW, titleW, selected }: { id: string; pr: PR; now: Date; lead?: string; repoTag?: string; authorW: number; titleW: number; selected: boolean }) {
   const [stateGlyph, stateColor] = STATE[pr.state]
   const [ciGlyph, ciColor] = STATUS[pr.ci]
   const [revGlyph, revColor] = STATUS[pr.review]
   const add = `+${pr.additions}`, del = `-${pr.deletions}`
+  const title = lead ? `${lead} ${pr.title}` : pr.title
   const changesPad = " ".repeat(Math.max(0, CHANGES_W - add.length - del.length - 1))
 
   return (
     <box id={id} style={{ height: 1, paddingLeft: 1, paddingRight: 1, backgroundColor: selected ? C.selected : C.bg }}>
       <text fg={C.text}>
         <span fg={C.blue}>{selected ? "▌" : " "}</span> <span fg={C.blue}>•</span> <span fg={stateColor}>{stateGlyph}</span>
-        {"  "}{selected ? <b>{fit(pr.title, titleW)}</b> : fit(pr.title, titleW)}
+        {"  "}{selected ? <b>{fit(title, titleW)}</b> : fit(title, titleW)}
         {"  "}<span fg={C.muted}>{fit(`${pr.author} ${repoTag ?? ""}#${pr.number}`, authorW)}</span>
         {"  "}<span fg={ciColor}>{ciGlyph}</span>
         {"  "}<span fg={revColor}>{revGlyph}</span>

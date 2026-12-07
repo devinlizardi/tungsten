@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test"
 import { isStale, relativeTime, type PR } from "./data"
-import { BUCKETS, buildNumbersQuery, buildQuery, localBranch, numberLookups, parseHttp, parseSearch, searchQuery, searchResults, toBuckets, toPrs, type NumbersResponse } from "./github"
+import { BUCKETS, bucketIndexes, buildNumbersQuery, buildQuery, localBranch, numberLookups, parseHttp, parseSearch, searchQuery, searchResults, toBuckets, toPrs, type NumbersResponse } from "./github"
 import { parseRepo } from "./repo"
 
 const now = new Date("2026-09-15T15:00:00Z")
@@ -24,6 +24,7 @@ const node = (over: Record<string, unknown> = {}) => ({
   isCrossRepository: false,
   headRepositoryOwner: { login: "cli" },
   baseRepository: { defaultBranchRef: { name: "trunk" } },
+  stackEntry: null,
   ...over,
 })
 const rollup = (state: string | null) => ({ nodes: [{ commit: { statusCheckRollup: state && { state } } }] })
@@ -32,7 +33,12 @@ const search = (...nodes: object[]) => ({ issueCount: 318, nodes })
 test("buildQuery searches every bucket in one request", () => {
   const q = buildQuery()
   expect(q).toContain("fragment pr on PullRequest")
-  BUCKETS.forEach((_, i) => expect(q).toContain(`b${i}: search(query: $q${i}, type: ISSUE, first: 25)`))
+  bucketIndexes(false).forEach(i => expect(q).toContain(`b${i}: search(query: $q${i}, type: ISSUE, first: 25)`))
+  expect(q).not.toContain("b5:")
+  expect(q).not.toContain("$q5")
+  const searching = buildQuery(true)
+  BUCKETS.forEach((_, i) => expect(searching).toContain(`b${i}: search(query: $q${i}, type: ISSUE, first: 25)`))
+  expect(q).toContain("stackEntry { position stack { number size entries(first: 25)")
   expect(searchQuery([parseRepo("cli/cli")], 0)).toBe("repo:cli/cli is:pr sort:updated-desc is:open user-review-requested:@me")
 })
 
@@ -44,12 +50,12 @@ test("toBuckets maps search results onto PR rows", () => {
       b2: search(node({ reviewDecision: "APPROVED", commits: { nodes: [] } })),
       b3: search(node({ reviewDecision: null, updatedAt: "2026-08-26T15:00:00Z", commits: rollup("PENDING") })),
       b4: search(node({ isDraft: true, commits: rollup("EXPECTED") })),
-      b5: search(node({ author: { login: "someone-else" } })),
       b6: search(node({ state: "MERGED", reviewDecision: "APPROVED", updatedAt: "2025-01-01T00:00:00Z" })),
     },
   })
 
-  expect(buckets.map(b => b.name)).toEqual(BUCKETS.map(b => b.name))
+  expect(buckets.map(b => b.name)).toEqual(bucketIndexes(false).map(i => BUCKETS[i]!.name))
+  expect(buckets.map(b => b.name)).not.toContain("Open")
   expect(buckets[0]).toMatchObject({
     name: "Needs your review",
     total: 318,
@@ -60,37 +66,67 @@ test("toBuckets maps search results onto PR rows", () => {
       url: "https://github.com/cli/cli/pull/14456", repo: { host: "github.com", owner: "cli", name: "cli" }, branch: "babakks/refreshable-tokens-7",
     }],
   })
-  const row = (i: number) => buckets[i]!.prs[0]!
-  expect(row(1)).toMatchObject({ state: "author", ci: "fail", review: "fail", author: "ghost" })
-  expect(row(2)).toMatchObject({ state: "approved", ci: "pending", review: "pass" })
-  expect(row(3)).toMatchObject({ state: "review", ci: "running", review: "pending" })
-  expect(isStale(row(3), now)).toBe(true)
-  expect(row(4)).toMatchObject({ state: "draft", draft: true, ci: "pending" })
-  expect(buckets[5]!.name).toBe("Open")
-  expect(row(5)).toMatchObject({ state: "review", author: "someone-else" })
-  expect(row(6)).toMatchObject({ state: "merged", open: false, ci: "pass", review: "merged" })
-  expect(isStale(row(6), now)).toBe(false)
-  expect(relativeTime(row(6).updatedAt, now)).toBe("1y")
+  const row = (name: string) => buckets.find(b => b.name === name)!.prs[0]!
+  expect(row("Returned to you")).toMatchObject({ state: "author", ci: "fail", review: "fail", author: "ghost" })
+  expect(row("Approved")).toMatchObject({ state: "approved", ci: "pending", review: "pass" })
+  expect(row("Waiting for reviewers")).toMatchObject({ state: "review", ci: "running", review: "pending" })
+  expect(isStale(row("Waiting for reviewers"), now)).toBe(true)
+  expect(row("Drafts")).toMatchObject({ state: "draft", draft: true, ci: "pending" })
+  expect(row("Recently merged")).toMatchObject({ state: "merged", open: false, ci: "pass", review: "merged" })
+  expect(isStale(row("Recently merged"), now)).toBe(false)
+  expect(relativeTime(row("Recently merged").updatedAt, now)).toBe("1y")
+
+  const searched = toBuckets({ data: { viewer: { login: "OscBacon" }, b5: search(node({ author: { login: "someone-else" } })) } }, parseSearch("refreshable"))
+  expect(searched.map(b => b.name)).toEqual(BUCKETS.map(b => b.name))
+  expect(searched.find(b => b.name === "Open")!.prs[0]).toMatchObject({ state: "review", author: "someone-else" })
 })
 
 test("each bucket's local test matches its search, so a changed PR can move", () => {
   const res = { data: { viewer: { login: "OscBacon" } } }
-  const pr = toBuckets({ data: { b5: search(node()) } })[5]!.prs[0]!
+  const pr = toBuckets({ data: { b0: search(node()) } })[0]!.prs[0]!
   const into = (over: Partial<PR>, q?: string) =>
     toBuckets(res, q === undefined ? undefined : parseSearch(q)).filter(b => b.accepts!({ ...pr, ...over })).map(b => b.name)
 
-  expect(into({})).toEqual(["Needs your review", "Open"])
-  expect(into({ author: "oscbacon", reviewers: [], review: "fail", state: "author" })).toEqual(["Returned to you", "Open"])
-  expect(into({ author: "OscBacon", reviewers: [], review: "pass", state: "approved" })).toEqual(["Approved", "Open"])
-  expect(into({ author: "OscBacon", reviewers: [] })).toEqual(["Waiting for reviewers", "Open"])
-  expect(into({ author: "OscBacon", reviewers: [], draft: true, state: "draft" })).toEqual(["Drafts", "Open"])
+  expect(into({})).toEqual(["Needs your review"])
+  expect(into({ author: "oscbacon", reviewers: [], review: "fail", state: "author" })).toEqual(["Returned to you"])
+  expect(into({ author: "OscBacon", reviewers: [], review: "pass", state: "approved" })).toEqual(["Approved"])
+  expect(into({ author: "OscBacon", reviewers: [] })).toEqual(["Waiting for reviewers"])
+  expect(into({ author: "OscBacon", reviewers: [], draft: true, state: "draft" })).toEqual(["Drafts"])
   expect(into({ author: "OscBacon", open: false, state: "merged", review: "merged" })).toEqual(["Recently merged"])
   expect(into({ open: false })).toEqual([]) // closed
+  expect(into({ reviewers: [] })).toEqual([]) // someone else's, no direct request
 
   // A search narrows them like it narrows the searches.
   expect(into({}, "refreshable")).toEqual(["Needs your review", "Open"])
   expect(into({}, "nope")).toEqual([])
   expect(into({ author: "OscBacon", reviewers: [] }, "@babakks")).toEqual([]) // your buckets are emptied
+})
+
+test("Needs your review takes direct requests only", () => {
+  expect(BUCKETS[0]!.query).toBe("is:open user-review-requested:@me")
+
+  const requesting = (requestedReviewer: object) =>
+    toBuckets({ data: { b0: search(node({ reviewRequests: { nodes: [{ requestedReviewer }] } })) } })[0]!.prs[0]!
+  const accepts = toBuckets({ data: { viewer: { login: "OscBacon" } } })[0]!.accepts!
+  const team = requesting({})
+  expect(team.reviewers).toEqual([])
+  expect(accepts(team)).toBe(false)
+  expect(accepts(requesting({ login: "OscBacon" }))).toBe(true)
+})
+
+test("a stacked PR carries its stack, with layers in position order", () => {
+  const stackEntry = {
+    position: 2,
+    stack: {
+      number: 77,
+      size: 3,
+      entries: { nodes: [{ position: 3, pullRequest: { number: 30 } }, null, { position: 1, pullRequest: { number: 10 } }, { position: 4, pullRequest: null }, { position: 2, pullRequest: { number: 20 } }] },
+    },
+  }
+  const [stacked, plain, hidden] = [stackEntry, null, { position: 1, stack: null }].map(entry => toBuckets({ data: { b0: search(node({ stackEntry: entry })) } })[0]!.prs[0]!)
+  expect(stacked!.stack).toEqual({ number: 77, position: 2, size: 3, layers: [10, 20, 30] })
+  expect("stack" in plain!).toBe(false)
+  expect("stack" in hidden!).toBe(false)
 })
 
 test("toBuckets: missing searches are empty, GraphQL errors throw", () => {
@@ -154,7 +190,7 @@ test("several repos: one search ORs their repo: terms, rows carry their repo", (
   expect(searchQuery(repos, 5, parseSearch("fix"))).toBe("repo:acme/app repo:acme/app-ios is:pr sort:updated-desc is:open fix in:title")
 
   const ios = node({ number: 7, url: "https://github.com/acme/app-ios/pull/7", repository: { name: "app-ios", owner: { login: "acme" } } })
-  expect(toBuckets({ data: { b5: search(ios) } })[5]!.prs[0]!.repo).toEqual(repos[1]!)
+  expect(toBuckets({ data: { b0: search(ios) } })[0]!.prs[0]!.repo).toEqual(repos[1]!)
 })
 
 test("#numbers across several repos: every repo, or only the one named", () => {

@@ -1,6 +1,7 @@
-import type { Bucket, PR, State, Status } from "./data"
+import type { Bucket, PR, StackRef, State, Status } from "./data"
 import { normalizeHost, type Repo } from "./repo"
 import { run } from "./run"
+import { missingLayers, stackBuckets } from "./stacks"
 
 export const PAGE_SIZE = 25
 
@@ -9,16 +10,18 @@ const mine = (pr: PR, me: string) => pr.author.toLowerCase() === me
 // One GitHub search per bucket; searchQuery() prepends the repo and sort.
 // `has` is the same test done locally (`me` is your lowercased login), so a PR that changes
 // can move between buckets right away; keep the two in step.
-export const BUCKETS: { name: string; query: string; has: (pr: PR, me: string) => boolean }[] = [
+export const BUCKETS: { name: string; query: string; has: (pr: PR, me: string) => boolean; searchOnly?: boolean }[] = [
   { name: "Needs your review", query: "is:open user-review-requested:@me", has: (pr, me) => pr.open && pr.reviewers.includes(me) },
   { name: "Returned to you", query: "is:open author:@me review:changes_requested", has: (pr, me) => pr.open && mine(pr, me) && pr.review === "fail" },
   { name: "Approved", query: "is:open author:@me review:approved", has: (pr, me) => pr.open && mine(pr, me) && pr.review === "pass" },
   // Not `review:required`: that never matches in repos without required reviews.
   { name: "Waiting for reviewers", query: "is:open author:@me -is:draft -review:approved -review:changes_requested", has: (pr, me) => pr.open && mine(pr, me) && !pr.draft && pr.review === "pending" },
   { name: "Drafts", query: "is:open author:@me draft:true", has: (pr, me) => pr.open && mine(pr, me) && pr.draft },
-  { name: "Open", query: "is:open", has: pr => pr.open }, // everyone's, not just yours
+  { name: "Open", query: "is:open", has: pr => pr.open, searchOnly: true }, // everyone's, not just yours
   { name: "Recently merged", query: "is:merged author:@me", has: (pr, me) => pr.state === "merged" && mine(pr, me) },
 ]
+
+export const bucketIndexes = (searching: boolean) => BUCKETS.flatMap((b, i) => (searching || !b.searchOnly ? [i] : []))
 
 // What the user typed after "/": words match titles, @login an author, #123 a PR number.
 // Like GitHub's author: qualifiers, several authors mean any of them.
@@ -75,15 +78,19 @@ function searchTerms(s: Search, mine: boolean): string {
 export const searchQuery = (repos: Repo[], i: number, search?: Search) =>
   [`${repos.map(r => `repo:${r.owner}/${r.name}`).join(" ")} is:pr sort:updated-desc ${BUCKETS[i]!.query}`, search && searchTerms(search, isMine(i))].filter(Boolean).join(" ")
 
+const STACK_LAYERS = 25
+
 const FIELDS = `number title url repository { name owner { login } } isDraft state additions deletions updatedAt reviewDecision
   author { login } commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
   reviewRequests(first: 25) { nodes { requestedReviewer { ... on User { login } } } }
-  headRefName isCrossRepository headRepositoryOwner { login } baseRepository { defaultBranchRef { name } }`
+  headRefName isCrossRepository headRepositoryOwner { login } baseRepository { defaultBranchRef { name } }
+  stackEntry { position stack { number size entries(first: ${STACK_LAYERS}) { nodes { position pullRequest { number } } } } }`
 
 // Searches are passed as variables, so repo names never need escaping in the query text.
-export function buildQuery(): string {
-  const vars = BUCKETS.map((_, i) => `$q${i}: String!`).join(", ")
-  const searches = BUCKETS.map((_, i) => `b${i}: search(query: $q${i}, type: ISSUE, first: ${PAGE_SIZE}) { issueCount nodes { ...pr } }`)
+export function buildQuery(searching = false): string {
+  const shown = bucketIndexes(searching)
+  const vars = shown.map(i => `$q${i}: String!`).join(", ")
+  const searches = shown.map(i => `b${i}: search(query: $q${i}, type: ISSUE, first: ${PAGE_SIZE}) { issueCount nodes { ...pr } }`)
   return `fragment pr on PullRequest { ${FIELDS} }\nquery(${vars}) {\n  viewer { login }\n  ${searches.join("\n  ")}\n}`
 }
 
@@ -120,6 +127,13 @@ interface PrNode {
   isCrossRepository: boolean
   headRepositoryOwner: { login: string } | null // null once the fork is deleted
   baseRepository: { defaultBranchRef: { name: string } | null } | null
+  stackEntry: { position: number; stack: StackNode | null } | null
+}
+
+interface StackNode {
+  number: number
+  size: number
+  entries: { nodes: ({ position: number; pullRequest: { number: number } | null } | null)[] }
 }
 
 interface SearchResult {
@@ -147,6 +161,11 @@ const CI: Record<string, Status> = { SUCCESS: "pass", FAILURE: "fail", ERROR: "f
 export function localBranch(n: Pick<PrNode, "headRefName" | "isCrossRepository" | "headRepositoryOwner" | "baseRepository">): string {
   const clashes = n.isCrossRepository && n.headRefName === n.baseRepository?.defaultBranchRef?.name
   return clashes ? `${n.headRepositoryOwner?.login ?? "ghost"}/${n.headRefName}` : n.headRefName
+}
+
+function toStack(position: number, stack: StackNode): StackRef {
+  const entries = stack.entries.nodes.flatMap(n => (n?.pullRequest ? [{ position: n.position, number: n.pullRequest.number }] : []))
+  return { number: stack.number, position, size: stack.size, layers: entries.sort((a, b) => a.position - b.position).map(e => e.number) }
 }
 
 function toPR(n: PrNode): PR {
@@ -181,14 +200,18 @@ function toPR(n: PrNode): PR {
     // The API host isn't in the response, but it's the one in the PR's url.
     repo: { host: normalizeHost(new URL(n.url).hostname), owner: n.repository.owner.login, name: n.repository.name },
     branch: localBranch(n),
+    ...(n.stackEntry?.stack ? { stack: toStack(n.stackEntry.position, n.stackEntry.stack) } : {}),
   }
 }
 
+export const viewerLogin = (res: SearchResponse) => (res.data?.viewer as { login: string } | undefined)?.login.toLowerCase() ?? ""
+
 export function toBuckets(res: SearchResponse, search?: Search): Bucket[] {
   if (res.errors?.length) throw new Error(res.errors.map(e => e.message).join("; "))
-  const viewer = (res.data?.viewer as { login: string } | undefined)?.login.toLowerCase() ?? ""
+  const viewer = viewerLogin(res)
   const notMe = !!search?.authors.length && !search.authors.some(a => a.toLowerCase() === viewer)
-  return BUCKETS.map((b, i) => {
+  return bucketIndexes(!!search).map(i => {
+    const b = BUCKETS[i]!
     if (notMe && isMine(i)) return { name: b.name, total: 0, prs: [], accepts: () => false }
     const result = res.data?.[`b${i}`] as SearchResult | null | undefined
     const accepts = (pr: PR) => b.has(pr, viewer) && (!search || matches(pr, search))
@@ -254,10 +277,13 @@ export async function fetchBuckets(repos: Repo[], search?: Search): Promise<Buck
   const host = repos[0]!.host
   if (search?.numbers.length) return [searchResults(await fetchPrs(host, numberLookups(repos, search.numbers)), search)]
   const res = await graphql<SearchResponse>(host, {
-    query: buildQuery(),
-    ...Object.fromEntries(BUCKETS.map((_, i) => [`q${i}`, searchQuery(repos, i, search)])),
+    query: buildQuery(!!search),
+    ...Object.fromEntries(bucketIndexes(!!search).map(i => [`q${i}`, searchQuery(repos, i, search)])),
   })
-  return toBuckets(res, search)
+  const buckets = toBuckets(res, search)
+  if (search) return buckets
+  const layers = await fetchPrs(host, missingLayers(buckets))
+  return [...stackBuckets(buckets, layers, viewerLogin(res), repos.length > 1), ...buckets]
 }
 
 export const PULLS_PAGE = 10

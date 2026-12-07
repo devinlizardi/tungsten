@@ -32,6 +32,13 @@ test("place: a paged bucket doesn't count a PR it didn't list, which it may coun
   expect(place([{ ...open, total: 1 }], [b])[0]).toMatchObject({ total: 2 })
 })
 
+test("place keeps a stack box in layer order, not update order", () => {
+  const layer = (number: number, position: number): PR => ({ ...a, number, ...at("2026-01-01T00:00:00Z"), stack: { number: 1, position, size: 3, layers: [1, 2, 3] } })
+  const box: Bucket = { name: "Stack #1", stack: 1, prs: [layer(1, 1), layer(3, 3)], accepts: pr => pr.stack?.number === 1 }
+  const changed = { ...layer(2, 2), ...at("2026-02-01T00:00:00Z") }
+  expect(names(place([box], [changed])[0]!)).toEqual([1, 2, 3])
+})
+
 test("withJustMerged lists merged PRs right under Approved, only while there are some", () => {
   const buckets: Bucket[] = [{ name: "Approved", prs: [] }, { name: "Open", prs: [] }]
   expect(withJustMerged(buckets, [])).toBe(buckets)
