@@ -4,12 +4,13 @@ import { createRoot } from "@opentui/react"
 import { parseArgs } from "node:util"
 import { App, type Actions } from "./app"
 import { checkoutPr, needsPrompt, openWorktree } from "./checkout"
-import { demoBuckets, type PR } from "./data"
+import { DEMO_LOGIN, demoBuckets, demoLayers, type PR } from "./data"
 import { BUCKETS, bucketIndexes, fetchBuckets, matches, parseSearch } from "./github"
 import type { Watch } from "./inbox"
 import { watchRepos } from "./poll"
 import { detectRepo, ghHosts, parseRepo, repoKey, repoLabel, type Repo } from "./repo"
 import { run, type Run } from "./run"
+import { stackBuckets } from "./stacks"
 
 const USAGE = `Usage: tungsten [flags]
 
@@ -72,7 +73,7 @@ const load = async (search?: string) => {
   if (!demo) return fetchBuckets(repos, s)
   const shown = new Set(bucketIndexes(!!s).map(i => BUCKETS[i]!.name))
   const buckets = demoBuckets(...repos).filter(b => shown.has(b.name))
-  return s ? buckets.map(b => ({ name: b.name, prs: b.prs.filter(pr => matches(pr, s)) })) : buckets
+  return s ? buckets.map(b => ({ name: b.name, prs: b.prs.filter(pr => matches(pr, s)) })) : [...stackBuckets(buckets, demoLayers(...repos), DEMO_LOGIN, repos.length > 1), ...buckets]
 }
 
 // Demo data never changes.

@@ -2,9 +2,10 @@ import { expect, test } from "bun:test"
 import { testRender } from "@opentui/react/test-utils"
 import { act } from "react"
 import { App, type Actions } from "./app"
-import { demoBuckets, type Bucket, type PR } from "./data"
+import { DEMO_LOGIN, demoBuckets, demoLayers, type Bucket, type PR } from "./data"
 import type { Watch, Watcher } from "./inbox"
 import { parseRepo } from "./repo"
+import { stackBuckets } from "./stacks"
 
 const press = async (s: Awaited<ReturnType<typeof testRender>>, fn: () => unknown = () => {}) => {
   await act(async () => { await fn(); await new Promise(r => setTimeout(r, 10)) })
@@ -323,6 +324,41 @@ test("page down and page up jump between bucket headers", async () => {
     await pageUp() // -> "Drafts" header
     await press(s, () => s.mockInput.pressKey("t"))
     expect(s.captureCharFrame()).toContain("▸ Drafts")
+  } finally { s.renderer.destroy() }
+})
+
+test("stack boxes list layers in order above the buckets and take the usual keys", async () => {
+  const b = demoBuckets(repo)
+  const calls: number[] = []
+  const actions: Actions = { checkout: async pr => { calls.push(pr.number); return "" }, worktree: async () => "" }
+  const s = await testRender(<App repos={[repo]} load={async () => [...stackBuckets(b, demoLayers(repo), DEMO_LOGIN), ...b]} actions={actions} />, { width: 120, height: 40 })
+  try {
+    await press(s)
+    let frame = s.captureCharFrame()
+    const at = (text: string) => frame.indexOf(text)
+    expect(at("Stack #20700")).toBeGreaterThan(-1)
+    expect(at("Stack #20700")).toBeLessThan(at("Stack #21101"))
+    expect(at("Stack #21101")).toBeLessThan(at("Needs your review"))
+    expect(at("1/3 refactor(auth)")).toBeGreaterThan(at("Stack #20700"))
+    expect(at("1/3 refactor(auth)")).toBeLessThan(at("2/3 fix(auth)"))
+    expect(at("2/3 fix(auth)")).toBeLessThan(at("3/3 experiment"))
+    expect(at("3/3 experiment")).toBeLessThan(at("Stack #21101"))
+    expect(frame.match(/fix\(auth\): fix edge case/g)).toHaveLength(2)
+    expect(frame.match(/2\/3 fix\(auth\)/g)).toHaveLength(1)
+
+    await press(s, () => s.mockInput.pressKey("\x1b[6~"))
+    await press(s, () => s.mockInput.pressKey("t"))
+    frame = s.captureCharFrame()
+    expect(frame).toContain("▸ Stack #21101")
+    expect(frame).not.toContain("extract the upstack blame modal")
+    await press(s, () => s.mockInput.pressKey("t"))
+    expect(s.captureCharFrame()).toContain("extract the upstack blame modal")
+
+    await press(s, () => s.mockInput.pressKey("\x1b[5~"))
+    await press(s, () => s.mockInput.pressArrow("down"))
+    await press(s, () => s.mockInput.pressArrow("down"))
+    await press(s, () => s.mockInput.pressKey("c"))
+    expect(calls).toEqual([20673])
   } finally { s.renderer.destroy() }
 })
 

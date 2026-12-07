@@ -1,6 +1,7 @@
 import type { Bucket, PR, StackRef, State, Status } from "./data"
 import { normalizeHost, type Repo } from "./repo"
 import { run } from "./run"
+import { missingLayers, stackBuckets } from "./stacks"
 
 export const PAGE_SIZE = 25
 
@@ -203,9 +204,11 @@ function toPR(n: PrNode): PR {
   }
 }
 
+export const viewerLogin = (res: SearchResponse) => (res.data?.viewer as { login: string } | undefined)?.login.toLowerCase() ?? ""
+
 export function toBuckets(res: SearchResponse, search?: Search): Bucket[] {
   if (res.errors?.length) throw new Error(res.errors.map(e => e.message).join("; "))
-  const viewer = (res.data?.viewer as { login: string } | undefined)?.login.toLowerCase() ?? ""
+  const viewer = viewerLogin(res)
   const notMe = !!search?.authors.length && !search.authors.some(a => a.toLowerCase() === viewer)
   return bucketIndexes(!!search).map(i => {
     const b = BUCKETS[i]!
@@ -277,7 +280,10 @@ export async function fetchBuckets(repos: Repo[], search?: Search): Promise<Buck
     query: buildQuery(!!search),
     ...Object.fromEntries(bucketIndexes(!!search).map(i => [`q${i}`, searchQuery(repos, i, search)])),
   })
-  return toBuckets(res, search)
+  const buckets = toBuckets(res, search)
+  if (search) return buckets
+  const layers = await fetchPrs(host, missingLayers(buckets))
+  return [...stackBuckets(buckets, layers, viewerLogin(res), repos.length > 1), ...buckets]
 }
 
 export const PULLS_PAGE = 10

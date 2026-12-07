@@ -4,7 +4,7 @@ A terminal inbox for a GitHub repo's pull requests.
 
 <img width="2502" height="1350" alt="image" src="https://github.com/user-attachments/assets/00dfb440-843e-4c74-ab2b-80184984e309" />
 
-Lists a repo's PRs by bucket, and allow you to open the PR in your browser
+Lists a repo's PRs by bucket and by stack, and allow you to open the PR in your browser
 
 <img width="1222" height="720" alt="tungsten-demo" src="https://github.com/user-attachments/assets/81b35e8e-8eca-4ef0-bd14-66a9ba8c1505" />
 
@@ -43,6 +43,7 @@ tungsten --no-watch      # don't poll for changes; r still refreshes
 
 ## Buckets
 
+- Stacks (one box each, see below)
 - Needs your review (you're asked directly; team requests don't count)
 - Returned to you
 - Approved
@@ -55,10 +56,20 @@ Each shows up to 25 PRs and the total count. With several repos, each bucket hol
 their PRs, newest first, and each row names its repo next to the author. "Open", every open PR
 in the repos shown, appears only during a search.
 
+## Stacks
+
+PRs in a GitHub stack also show in a box for their stack, above the buckets, bottom layer
+first, each with its position (`2/3`) before the title. A stack gets a box when one of its PRs
+in the buckets is open. Its layers that are in no bucket, such as someone else's or merged ones,
+are listed too; closed ones aren't. Your stacks come first, then the most recently updated.
+
+The boxes show only without a search. Only GitHub's own stacks count, not PRs chained by branch.
+
 ## Live updates
 
 While it's open, tungsten checks each repo for changed PRs every 15 seconds and moves them to
 the buckets they now belong in. A PR merged meanwhile shows under "Just merged" for a minute.
+Layers in stack boxes update the same way; a stack created while the app is open shows after `r`.
 
 Each check asks GitHub whether the repo's most recently updated PRs changed; when they haven't,
 the answer is free under GitHub's rate limit. Changed PRs, and PRs whose CI is still running,
@@ -66,17 +77,17 @@ are fetched again. It needs only read access to the repos.
 
 ## Keys
 
-| Key       | Action                 |
-|-----------|------------------------|
-| ↑↓ / j k  | move                   |
-| PgUp/PgDn | previous / next bucket |
-| t         | collapse bucket        |
-| enter     | open PR in browser     |
-| /         | search                 |
-| c         | check out PR           |
-| w         | open PR worktree       |
-| r         | refresh                |
-| q         | quit                   |
+| Key       | Action                          |
+|-----------|---------------------------------|
+| ↑↓ / j k  | move                            |
+| PgUp/PgDn | previous / next bucket or stack |
+| t         | collapse bucket or stack        |
+| enter     | open PR in browser              |
+| /         | search                          |
+| c         | check out PR                    |
+| w         | open PR worktree                |
+| r         | refresh                         |
+| q         | quit                            |
 
 ## Search
 
