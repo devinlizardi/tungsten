@@ -5,7 +5,7 @@ import { parseArgs } from "node:util"
 import { App, type Actions } from "./app"
 import { checkoutPr, needsPrompt, openWorktree } from "./checkout"
 import { demoBuckets, type PR } from "./data"
-import { fetchBuckets, matches, parseSearch } from "./github"
+import { BUCKETS, bucketIndexes, fetchBuckets, matches, parseSearch } from "./github"
 import type { Watch } from "./inbox"
 import { watchRepos } from "./poll"
 import { detectRepo, ghHosts, parseRepo, repoKey, repoLabel, type Repo } from "./repo"
@@ -70,7 +70,8 @@ try {
 const load = async (search?: string) => {
   const s = search ? parseSearch(search) : undefined
   if (!demo) return fetchBuckets(repos, s)
-  const buckets = demoBuckets(...repos)
+  const shown = new Set(bucketIndexes(!!s).map(i => BUCKETS[i]!.name))
+  const buckets = demoBuckets(...repos).filter(b => shown.has(b.name))
   return s ? buckets.map(b => ({ name: b.name, prs: b.prs.filter(pr => matches(pr, s)) })) : buckets
 }
 

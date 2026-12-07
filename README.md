@@ -43,17 +43,17 @@ tungsten --no-watch      # don't poll for changes; r still refreshes
 
 ## Buckets
 
-- Needs your review
+- Needs your review (you're asked directly; team requests don't count)
 - Returned to you
 - Approved
 - Just merged (only while there are some)
 - Waiting for reviewers
 - Drafts
-- Open
 - Recently merged
 
 Each shows up to 25 PRs and the total count. With several repos, each bucket holds all of
-their PRs, newest first, and each row names its repo next to the author.
+their PRs, newest first, and each row names its repo next to the author. "Open", every open PR
+in the repos shown, appears only during a search.
 
 ## Live updates
 
@@ -81,7 +81,8 @@ are fetched again. It needs only read access to the repos.
 ## Search
 
 `/` opens a prompt; `enter` searches GitHub, `esc` clears the search and goes back to the
-PRs from before it without refetching them (`r` refreshes them).
+PRs from before it without refetching them (`r` refreshes them). A search by words or @login
+also looks through every open PR in the repos shown, in the Open bucket.
 
     fix token      words in the title
     @login         PRs by that author (several @logins: any of them)
