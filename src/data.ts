@@ -3,6 +3,13 @@ import { repoKey, type Repo } from "./repo"
 export type Status = "pass" | "fail" | "pending" | "running" | "merged"
 export type State = "review" | "approved" | "draft" | "merged" | "author"
 
+export interface StackRef {
+  number: number
+  position: number
+  size: number
+  layers: number[] // PR numbers, bottom layer first
+}
+
 export interface PR {
   number: number
   title: string
@@ -19,12 +26,14 @@ export interface PR {
   url: string
   repo: Repo // the repo it was opened against
   branch: string // local branch name for checkouts; see localBranch() in github.ts
+  stack?: StackRef
 }
 
 export interface Bucket {
   name: string
   total?: number // server-side count when only a page of PRs is loaded
   prs: PR[]
+  stack?: number // set on a stack's box: the stack's number
   // Whether a PR belongs here, so one that changes can move in or out without a refetch;
   // see place() in inbox.ts. Without it, changed PRs are only updated where they are.
   accepts?: (pr: PR) => boolean

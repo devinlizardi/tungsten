@@ -1,4 +1,4 @@
-import type { Bucket, PR, State, Status } from "./data"
+import type { Bucket, PR, StackRef, State, Status } from "./data"
 import { normalizeHost, type Repo } from "./repo"
 import { run } from "./run"
 
@@ -77,10 +77,13 @@ function searchTerms(s: Search, mine: boolean): string {
 export const searchQuery = (repos: Repo[], i: number, search?: Search) =>
   [`${repos.map(r => `repo:${r.owner}/${r.name}`).join(" ")} is:pr sort:updated-desc ${BUCKETS[i]!.query}`, search && searchTerms(search, isMine(i))].filter(Boolean).join(" ")
 
+const STACK_LAYERS = 25
+
 const FIELDS = `number title url repository { name owner { login } } isDraft state additions deletions updatedAt reviewDecision
   author { login } commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
   reviewRequests(first: 25) { nodes { requestedReviewer { ... on User { login } } } }
-  headRefName isCrossRepository headRepositoryOwner { login } baseRepository { defaultBranchRef { name } }`
+  headRefName isCrossRepository headRepositoryOwner { login } baseRepository { defaultBranchRef { name } }
+  stackEntry { position stack { number size entries(first: ${STACK_LAYERS}) { nodes { position pullRequest { number } } } } }`
 
 // Searches are passed as variables, so repo names never need escaping in the query text.
 export function buildQuery(searching = false): string {
@@ -123,6 +126,13 @@ interface PrNode {
   isCrossRepository: boolean
   headRepositoryOwner: { login: string } | null // null once the fork is deleted
   baseRepository: { defaultBranchRef: { name: string } | null } | null
+  stackEntry: { position: number; stack: StackNode | null } | null
+}
+
+interface StackNode {
+  number: number
+  size: number
+  entries: { nodes: ({ position: number; pullRequest: { number: number } | null } | null)[] }
 }
 
 interface SearchResult {
@@ -150,6 +160,11 @@ const CI: Record<string, Status> = { SUCCESS: "pass", FAILURE: "fail", ERROR: "f
 export function localBranch(n: Pick<PrNode, "headRefName" | "isCrossRepository" | "headRepositoryOwner" | "baseRepository">): string {
   const clashes = n.isCrossRepository && n.headRefName === n.baseRepository?.defaultBranchRef?.name
   return clashes ? `${n.headRepositoryOwner?.login ?? "ghost"}/${n.headRefName}` : n.headRefName
+}
+
+function toStack(position: number, stack: StackNode): StackRef {
+  const entries = stack.entries.nodes.flatMap(n => (n?.pullRequest ? [{ position: n.position, number: n.pullRequest.number }] : []))
+  return { number: stack.number, position, size: stack.size, layers: entries.sort((a, b) => a.position - b.position).map(e => e.number) }
 }
 
 function toPR(n: PrNode): PR {
@@ -184,6 +199,7 @@ function toPR(n: PrNode): PR {
     // The API host isn't in the response, but it's the one in the PR's url.
     repo: { host: normalizeHost(new URL(n.url).hostname), owner: n.repository.owner.login, name: n.repository.name },
     branch: localBranch(n),
+    ...(n.stackEntry?.stack ? { stack: toStack(n.stackEntry.position, n.stackEntry.stack) } : {}),
   }
 }
 

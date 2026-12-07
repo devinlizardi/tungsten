@@ -24,6 +24,7 @@ const node = (over: Record<string, unknown> = {}) => ({
   isCrossRepository: false,
   headRepositoryOwner: { login: "cli" },
   baseRepository: { defaultBranchRef: { name: "trunk" } },
+  stackEntry: null,
   ...over,
 })
 const rollup = (state: string | null) => ({ nodes: [{ commit: { statusCheckRollup: state && { state } } }] })
@@ -37,6 +38,7 @@ test("buildQuery searches every bucket in one request", () => {
   expect(q).not.toContain("$q5")
   const searching = buildQuery(true)
   BUCKETS.forEach((_, i) => expect(searching).toContain(`b${i}: search(query: $q${i}, type: ISSUE, first: 25)`))
+  expect(q).toContain("stackEntry { position stack { number size entries(first: 25)")
   expect(searchQuery([parseRepo("cli/cli")], 0)).toBe("repo:cli/cli is:pr sort:updated-desc is:open user-review-requested:@me")
 })
 
@@ -110,6 +112,21 @@ test("Needs your review takes direct requests only", () => {
   expect(team.reviewers).toEqual([])
   expect(accepts(team)).toBe(false)
   expect(accepts(requesting({ login: "OscBacon" }))).toBe(true)
+})
+
+test("a stacked PR carries its stack, with layers in position order", () => {
+  const stackEntry = {
+    position: 2,
+    stack: {
+      number: 77,
+      size: 3,
+      entries: { nodes: [{ position: 3, pullRequest: { number: 30 } }, null, { position: 1, pullRequest: { number: 10 } }, { position: 4, pullRequest: null }, { position: 2, pullRequest: { number: 20 } }] },
+    },
+  }
+  const [stacked, plain, hidden] = [stackEntry, null, { position: 1, stack: null }].map(entry => toBuckets({ data: { b0: search(node({ stackEntry: entry })) } })[0]!.prs[0]!)
+  expect(stacked!.stack).toEqual({ number: 77, position: 2, size: 3, layers: [10, 20, 30] })
+  expect("stack" in plain!).toBe(false)
+  expect("stack" in hidden!).toBe(false)
 })
 
 test("toBuckets: missing searches are empty, GraphQL errors throw", () => {
