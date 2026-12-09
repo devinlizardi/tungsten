@@ -58,10 +58,16 @@ in the repos shown, appears only during a search.
 
 ## Stacks
 
-PRs in a GitHub stack also show in a box for their stack, above the buckets, bottom layer
-first, each with its position (`2/3`) before the title. A stack gets a box when one of its PRs
+PRs in a GitHub stack also show in a box for their stack, above the buckets, top layer
+first as on GitHub (`3/3` above `1/3`), each with its position before the title. A stack gets
+a box when one of its PRs
 in the buckets is open. Its layers that are in no bucket, such as someone else's or merged ones,
 are listed too; closed ones aren't. Your stacks come first, then the most recently updated.
+Enter on a stack's header opens the stack on GitHub; `t` collapses it.
+Drafts a stack box lists aren't repeated under "Drafts"; its header says how many are in stacks.
+The PR whose branch is checked out where tungsten runs is marked with ➜, in its stack box,
+in its buckets, and on its stack's header while the box is collapsed. It's read at startup,
+on `r`, and after `c` or `w`.
 
 The boxes show only without a search. Only GitHub's own stacks count, not PRs chained by branch.
 
@@ -77,17 +83,17 @@ are fetched again. It needs only read access to the repos.
 
 ## Keys
 
-| Key       | Action                          |
-|-----------|---------------------------------|
-| ↑↓ / j k  | move                            |
-| PgUp/PgDn | previous / next bucket or stack |
-| t         | collapse bucket or stack        |
-| enter     | open PR in browser              |
-| /         | search                          |
-| c         | check out PR                    |
-| w         | open PR worktree                |
-| r         | refresh                         |
-| q         | quit                            |
+| Key            | Action                                                                                       |
+|----------------|----------------------------------------------------------------------------------------------|
+| ↑↓ / j k       | move                                                                                         |
+| PgUp/PgDn, h l | previous / next bucket or stack                                                              |
+| t              | collapse bucket or stack                                                                     |
+| enter          | open PR in browser; on a stack's header, the stack's page; on a bucket's header, collapse it |
+| /              | search                                                                                       |
+| c              | check out PR                                                                                 |
+| w              | open PR worktree                                                                             |
+| r              | refresh                                                                                      |
+| q              | quit                                                                                         |
 
 ## Search
 

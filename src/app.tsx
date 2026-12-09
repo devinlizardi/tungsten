@@ -3,8 +3,10 @@ import { useKeyboard, useRenderer, useTerminalDimensions } from "@opentui/react"
 import { spawn } from "node:child_process"
 import { useEffect, useMemo, useRef, useState } from "react"
 import { isStale, prKey, relativeTime, type Bucket, type PR, type State, type Status } from "./data"
+import { isCheckedOut, type Head } from "./head"
 import { useInbox, type Watch } from "./inbox"
 import { repoLabel, type Repo } from "./repo"
+import { stackUrl } from "./stacks"
 
 const C = {
   bg: "#1c1d21", border: "#34353b", borderActive: "#7b8cff", selected: "#2b2d3a",
@@ -18,6 +20,7 @@ const STATUS: Record<Status, [string, string]> = {
 const STATE: Record<State, [string, string]> = {
   review: ["◷", C.muted], approved: ["✓", C.green], draft: ["✎", C.muted], merged: ["◆", C.purple], author: ["↩", C.orange],
 }
+const HEAD_GLYPH = "➜"
 
 // Navigation walks one flat list: bucket headers plus the rows of open buckets.
 // Headers stay in the list so a collapsed bucket can still be reached and reopened.
@@ -74,8 +77,14 @@ function useNow(everyMs = 60_000) {
   return now
 }
 
+function countLabel(count: number, inStacks = 0) {
+  const stacked = inStacks > 0 ? `${inStacks} in stacks` : ""
+  if (count === 0) return `- ${stacked || "No pull requests"}`
+  return stacked ? `${count}, ${stacked}` : String(count)
+}
+
 // justMergedMs: how long a PR merged while watching stays listed; tests shorten it.
-export function App({ repos, load, watch, actions, justMergedMs }: { repos: Repo[]; load: (search?: string) => Promise<Bucket[]>; watch?: Watch; actions: Actions; justMergedMs?: number }) {
+export function App({ repos, load, watch, actions, readHead, justMergedMs, openUrl = openInBrowser }: { repos: Repo[]; load: (search?: string) => Promise<Bucket[]>; watch?: Watch; actions: Actions; readHead?: () => Promise<Head | undefined>; justMergedMs?: number; openUrl?: (url: string) => void }) {
   const renderer = useRenderer()
   const { width } = useTerminalDimensions()
   const now = useNow()
@@ -92,6 +101,9 @@ export function App({ repos, load, watch, actions, justMergedMs }: { repos: Repo
   const setInput = (v: string | undefined) => { inputRef.current = v; setInputState(v) }
   const [notice, setNotice] = useState<{ text: string; color: string }>()
   const [busy, setBusy] = useState(false)
+  const [head, setHead] = useState<Head>()
+  const loadHead = () => { readHead?.().then(setHead, () => setHead(undefined)) }
+  useEffect(loadHead, [readHead])
 
   const applySearch = (next: string) => {
     if (!apply(next)) return
@@ -127,10 +139,12 @@ export function App({ repos, load, watch, actions, justMergedMs }: { repos: Repo
     if (next) setCursorId(next.id)
   }
 
-  // PgUp/PgDn jump between bucket headers, from anywhere inside a bucket.
+  // PgUp/PgDn and h/l jump between section headers, from anywhere inside a section.
   const jumpBucket = (delta: number) => {
     if (!current) return
     const target = Math.min(buckets.length - 1, Math.max(0, current.bucket + delta))
+    // The ends stop rather than snap to their own header.
+    if (target === current.bucket) return
     setCursorId(bucketId(buckets[target]!))
   }
 
@@ -152,7 +166,7 @@ export function App({ repos, load, watch, actions, justMergedMs }: { repos: Repo
     fn(current.pr)
       .then(text => setNotice({ text: `✓ ${text}`, color: C.green }),
         (e: unknown) => setNotice({ text: `✗ ${e instanceof Error ? e.message : String(e)}`, color: C.red }))
-      .finally(() => setBusy(false))
+      .finally(() => { setBusy(false); loadHead() })
   }
 
   useKeyboard(key => {
@@ -177,18 +191,23 @@ export function App({ repos, load, watch, actions, justMergedMs }: { repos: Repo
         move(1)
         break
       case "pageup":
+      case "h":
         jumpBucket(-1)
         break
       case "pagedown":
+      case "l":
         jumpBucket(1)
         break
       case "t":
         if (current) toggle(current.bucket)
         break
-      case "return":
-        if (current?.kind === "pr") openInBrowser(current.pr.url)
-        else if (current) toggle(current.bucket)
+      case "return": {
+        if (!current) break
+        const url = current.kind === "pr" ? current.pr.url : stackUrl(buckets[current.bucket]!)
+        if (url) openUrl(url)
+        else toggle(current.bucket)
         break
+      }
       case "c":
         runAction(actions.checkout, "Checking out")
         break
@@ -199,6 +218,7 @@ export function App({ repos, load, watch, actions, justMergedMs }: { repos: Repo
         applySearch("")
         break
       case "r":
+        loadHead()
         if (!loading) refresh()
         break
       case "q":
@@ -237,6 +257,7 @@ export function App({ repos, load, watch, actions, justMergedMs }: { repos: Repo
           const count = b.total ?? b.prs.length
           const open = !collapsed.has(b.name)
           const onHeader = current?.id === bucketId(b)
+          const marked = !open && b.stack !== undefined && b.prs.some(pr => isCheckedOut(pr, head))
           return (
             <box
               key={b.name}
@@ -249,11 +270,12 @@ export function App({ repos, load, watch, actions, justMergedMs }: { repos: Repo
               <box id={bucketId(b)} style={{ height: 1, paddingLeft: 1, backgroundColor: onHeader ? C.selected : C.bg }}>
                 <text fg={C.text}>
                   <span fg={C.muted}>{count === 0 ? " " : open ? "▾" : "▸"}</span> {b.name}{" "}
-                  <span fg={C.faint}>{count === 0 ? "- No pull requests" : String(count)}</span>
+                  <span fg={C.faint}>{countLabel(count, b.inStacks)}</span>
+                  {marked && <span fg={C.green}> {HEAD_GLYPH}</span>}
                 </text>
               </box>
               {open && b.prs.map(pr => (
-                <PrRow key={prKey(pr)} id={prId(b, pr)} pr={pr} now={now} lead={b.stack !== undefined && pr.stack ? `${pr.stack.position}/${pr.stack.size}` : undefined} repoTag={multi ? tag(pr.repo) : undefined} authorW={authorW} titleW={titleW} selected={current?.id === prId(b, pr)} />
+                <PrRow key={prKey(pr)} id={prId(b, pr)} pr={pr} now={now} lead={b.stack !== undefined && pr.stack ? `${pr.stack.position}/${pr.stack.size}` : undefined} repoTag={multi ? tag(pr.repo) : undefined} authorW={authorW} titleW={titleW} selected={current?.id === prId(b, pr)} checkedOut={isCheckedOut(pr, head)} />
               ))}
             </box>
           )
@@ -267,7 +289,7 @@ export function App({ repos, load, watch, actions, justMergedMs }: { repos: Repo
           </text>
         ) : (
           <text fg={C.faint}>
-            {search && <><span fg={C.text}>esc</span> clear search   </>}<span fg={C.text}>↑↓</span> move   <span fg={C.text}>t</span> toggle bucket   <span fg={C.text}>enter</span> open PR   {!search && <><span fg={C.text}>/</span> search   </>}<span fg={C.text}>c</span> checkout   <span fg={C.text}>w</span> worktree   <span fg={C.text}>r</span> refresh   <span fg={C.text}>q</span> quit
+            {search && <><span fg={C.text}>esc</span> clear search   </>}<span fg={C.text}>↑↓</span> move   <span fg={C.text}>h/l</span> section   <span fg={C.text}>t</span> toggle   <span fg={C.text}>enter</span> open   {!search && <><span fg={C.text}>/</span> search   </>}<span fg={C.text}>c</span> checkout   <span fg={C.text}>w</span> worktree   <span fg={C.text}>r</span> refresh   <span fg={C.text}>q</span> quit
           </text>
         )}
       </box>
@@ -275,7 +297,7 @@ export function App({ repos, load, watch, actions, justMergedMs }: { repos: Repo
   )
 }
 
-function PrRow({ id, pr, now, lead, repoTag, authorW, titleW, selected }: { id: string; pr: PR; now: Date; lead?: string; repoTag?: string; authorW: number; titleW: number; selected: boolean }) {
+function PrRow({ id, pr, now, lead, repoTag, authorW, titleW, selected, checkedOut }: { id: string; pr: PR; now: Date; lead?: string; repoTag?: string; authorW: number; titleW: number; selected: boolean; checkedOut: boolean }) {
   const [stateGlyph, stateColor] = STATE[pr.state]
   const [ciGlyph, ciColor] = STATUS[pr.ci]
   const [revGlyph, revColor] = STATUS[pr.review]
@@ -286,7 +308,7 @@ function PrRow({ id, pr, now, lead, repoTag, authorW, titleW, selected }: { id: 
   return (
     <box id={id} style={{ height: 1, paddingLeft: 1, paddingRight: 1, backgroundColor: selected ? C.selected : C.bg }}>
       <text fg={C.text}>
-        <span fg={C.blue}>{selected ? "▌" : " "}</span> <span fg={C.blue}>•</span> <span fg={stateColor}>{stateGlyph}</span>
+        <span fg={C.blue}>{selected ? "▌" : " "}</span> <span fg={checkedOut ? C.green : C.blue}>{checkedOut ? HEAD_GLYPH : "•"}</span> <span fg={stateColor}>{stateGlyph}</span>
         {"  "}{selected ? <b>{fit(title, titleW)}</b> : fit(title, titleW)}
         {"  "}<span fg={C.muted}>{fit(`${pr.author} ${repoTag ?? ""}#${pr.number}`, authorW)}</span>
         {"  "}<span fg={ciColor}>{ciGlyph}</span>
