@@ -2,7 +2,7 @@ import { expect, test } from "bun:test"
 import { testRender } from "@opentui/react/test-utils"
 import { act } from "react"
 import { App, type Actions } from "./app"
-import { DEMO_LOGIN, demoBuckets, demoLayers, type Bucket, type PR } from "./data"
+import { DEMO_HEAD, DEMO_LOGIN, demoBuckets, demoLayers, type Bucket, type PR } from "./data"
 import type { Watch, Watcher } from "./inbox"
 import { parseRepo } from "./repo"
 import { stackBuckets } from "./stacks"
@@ -104,11 +104,11 @@ test("a PR listed in two buckets selects and moves from the copy the cursor is o
   } finally { s.renderer.destroy() }
 })
 
-test("footer lists / c w between enter and r", async () => {
+test("footer lists h/l, then / c w between enter and r", async () => {
   const s = await testRender(<App repos={[repo]} load={async () => demoBuckets(repo)} actions={noActions} />, { width: 110, height: 20 })
   try {
     await press(s)
-    expect(s.captureCharFrame().trimEnd().split("\n").at(-1)).toMatch(/enter open PR {3}\/ search {3}c checkout {3}w worktree {3}r refresh {3}q quit/)
+    expect(s.captureCharFrame().trimEnd().split("\n").at(-1)).toMatch(/↑↓ move {3}h\/l section {3}t toggle {3}enter open {3}\/ search {3}c checkout {3}w worktree {3}r refresh {3}q quit/)
   } finally { s.renderer.destroy() }
 })
 
@@ -118,7 +118,7 @@ test("/ types a search that only loads on enter; esc clears it", async () => {
     searches.push(search)
     return search ? [{ name: "Open", prs: demoBuckets(repo)[0]!.prs.slice(1, 2) }] : demoBuckets(repo)
   }
-  const s = await testRender(<App repos={[repo]} load={load} actions={noActions} />, { width: 110, height: 20 })
+  const s = await testRender(<App repos={[repo]} load={load} actions={noActions} />, { width: 120, height: 20 })
   try {
     await press(s)
     await press(s, () => s.mockInput.pressKey("/"))
@@ -136,7 +136,7 @@ test("/ types a search that only loads on enter; esc clears it", async () => {
     expect(frame).not.toContain("only find upstack")
     expect(frame).toContain("refactor: add logic")
     // The footer is back, with a way out in place of "/ search".
-    expect(frame.trimEnd().split("\n").at(-1)).toMatch(/^ esc clear search {3}↑↓ move .* enter open PR {3}c checkout .* q quit/)
+    expect(frame.trimEnd().split("\n").at(-1)).toMatch(/^ esc clear search {3}↑↓ move .* enter open {3}c checkout .* q quit/)
 
     await press(s, () => s.mockInput.pressKey("r")) // refresh keeps the search
     expect(searches.at(-1)).toBe("refactor rt")
@@ -146,7 +146,7 @@ test("/ types a search that only loads on enter; esc clears it", async () => {
     expect(searches).toEqual([undefined, "refactor rt", "refactor rt"]) // cleared without a fetch
     frame = s.captureCharFrame()
     expect(frame).toContain("only find upstack")
-    expect(frame.trimEnd().split("\n").at(-1)).toMatch(/^ ↑↓ move .* enter open PR {3}\/ search {3}c checkout/)
+    expect(frame.trimEnd().split("\n").at(-1)).toMatch(/^ ↑↓ move .* enter open {3}\/ search {3}c checkout/)
 
     // esc in the prompt also clears an applied search
     await press(s, () => s.mockInput.pressKey("/"))
@@ -327,6 +327,73 @@ test("page down and page up jump between bucket headers", async () => {
   } finally { s.renderer.destroy() }
 })
 
+test("h and l jump between section headers, land on collapsed and empty ones, and stop at the ends", async () => {
+  const s = await testRender(<App repos={[repo]} load={async () => demoBuckets(repo)} actions={noActions} />, { width: 110, height: 40 })
+  const key = (k: string) => press(s, () => s.mockInput.pressKey(k))
+  try {
+    await press(s)
+    await key("l")
+    await key("l")
+    await key("t")
+    expect(s.captureCharFrame()).toContain("▸ Approved")
+    await key("h")
+    await key("h")
+    await key("l")
+    await key("l")
+    await key("t")
+    expect(s.captureCharFrame()).toContain("▾ Approved")
+
+    await key("j")
+    expect(s.captureCharFrame()).toMatch(/▌ • ✓  \[Snyk\]/)
+    await key("h")
+    expect(s.captureCharFrame()).not.toContain("▌")
+    await key("h")
+    await key("t")
+    expect(s.captureCharFrame()).toContain("▸ Needs your review")
+    await key("h")
+    await key("t")
+    expect(s.captureCharFrame()).toContain("▾ Needs your review")
+
+    await key("j")
+    expect(s.captureCharFrame()).toMatch(/▌ • ◷  fix: only find upstack/)
+    await key("h")
+    await key("\x1b[5~")
+    expect(s.captureCharFrame()).toMatch(/▌ • ◷  fix: only find upstack/)
+
+    for (let i = 0; i < 6; i++) await key("l")
+    await key("j")
+    expect(s.captureCharFrame()).toMatch(/▌ • ◆  fix: throw/)
+    await key("l")
+    await key("\x1b[6~")
+    expect(s.captureCharFrame()).toMatch(/▌ • ◆  fix: throw/)
+
+    await press(s, () => s.mockInput.pressArrow("right"))
+    expect(s.captureCharFrame()).toMatch(/▌ • ◆  fix: throw/)
+  } finally { s.renderer.destroy() }
+})
+
+test("h and l are typed in the search prompt, then move between the results' sections", async () => {
+  const b = demoBuckets(repo)
+  const searches: (string | undefined)[] = []
+  const load = async (search?: string) => {
+    searches.push(search)
+    return search ? [{ name: "Drafts", prs: [b[4]!.prs[0]!] }, { name: "Open", prs: [b[5]!.prs[0]!] }] : b
+  }
+  const s = await testRender(<App repos={[repo]} load={load} actions={noActions} />, { width: 110, height: 40 })
+  try {
+    await press(s)
+    await press(s, () => s.mockInput.pressKey("/"))
+    await press(s, () => s.mockInput.typeText("hl"))
+    expect(s.captureCharFrame()).toContain("/ hl█")
+    expect(searches).toEqual([undefined])
+    await press(s, () => s.mockInput.pressEnter())
+    expect(searches).toEqual([undefined, "hl"])
+    await press(s, () => s.mockInput.pressKey("l"))
+    await press(s, () => s.mockInput.pressKey("t"))
+    expect(s.captureCharFrame()).toContain("▸ Open")
+  } finally { s.renderer.destroy() }
+})
+
 test("stack boxes list layers in order above the buckets and take the usual keys", async () => {
   const b = demoBuckets(repo)
   const calls: number[] = []
@@ -339,12 +406,14 @@ test("stack boxes list layers in order above the buckets and take the usual keys
     expect(at("Stack #20700")).toBeGreaterThan(-1)
     expect(at("Stack #20700")).toBeLessThan(at("Stack #21101"))
     expect(at("Stack #21101")).toBeLessThan(at("Needs your review"))
-    expect(at("1/3 refactor(auth)")).toBeGreaterThan(at("Stack #20700"))
-    expect(at("1/3 refactor(auth)")).toBeLessThan(at("2/3 fix(auth)"))
-    expect(at("2/3 fix(auth)")).toBeLessThan(at("3/3 experiment"))
-    expect(at("3/3 experiment")).toBeLessThan(at("Stack #21101"))
+    expect(at("3/3 experiment")).toBeGreaterThan(at("Stack #20700"))
+    expect(at("3/3 experiment")).toBeLessThan(at("2/3 fix(auth)"))
+    expect(at("2/3 fix(auth)")).toBeLessThan(at("1/3 refactor(auth)"))
+    expect(at("1/3 refactor(auth)")).toBeLessThan(at("Stack #21101"))
     expect(frame.match(/fix\(auth\): fix edge case/g)).toHaveLength(2)
     expect(frame.match(/2\/3 fix\(auth\)/g)).toHaveLength(1)
+    expect(frame).toContain("Drafts 1, 1 in stacks")
+    expect(frame.match(/experiment\(pr_perf\)/g)).toHaveLength(1)
 
     await press(s, () => s.mockInput.pressKey("\x1b[6~"))
     await press(s, () => s.mockInput.pressKey("t"))
@@ -360,6 +429,92 @@ test("stack boxes list layers in order above the buckets and take the usual keys
     await press(s, () => s.mockInput.pressKey("c"))
     expect(calls).toEqual([20673])
   } finally { s.renderer.destroy() }
+})
+
+test("enter opens a stack's page from its header and a PR from its row, and toggles other headers", async () => {
+  const b = demoBuckets(repo)
+  const opened: string[] = []
+  const s = await testRender(<App repos={[repo]} load={async () => [...stackBuckets(b, demoLayers(repo), DEMO_LOGIN), ...b]} actions={noActions} openUrl={url => opened.push(url)} />, { width: 120, height: 40 })
+  try {
+    await press(s)
+    const stack = (n: number) => `https://github.com/withgraphite/monologue/stack/${n}`
+    await press(s, () => s.mockInput.pressEnter())
+    expect(opened).toEqual([stack(20700)])
+    expect(s.captureCharFrame()).toContain("▾ Stack #20700")
+
+    await press(s, () => s.mockInput.pressKey("t"))
+    await press(s, () => s.mockInput.pressEnter())
+    expect(opened).toEqual([stack(20700), stack(20700)])
+    expect(s.captureCharFrame()).toContain("▸ Stack #20700")
+    await press(s, () => s.mockInput.pressKey("t"))
+
+    await press(s, () => s.mockInput.pressKey("j"))
+    await press(s, () => s.mockInput.pressEnter())
+    expect(opened[2]).toBe("https://github.com/withgraphite/monologue/pull/19965")
+
+    await press(s, () => s.mockInput.pressKey("l"))
+    await press(s, () => s.mockInput.pressEnter())
+    expect(opened[3]).toBe(stack(21101))
+
+    await press(s, () => s.mockInput.pressKey("l"))
+    await press(s, () => s.mockInput.pressEnter())
+    expect(s.captureCharFrame()).toContain("▸ Needs your review")
+    expect(opened).toHaveLength(4)
+  } finally { s.renderer.destroy() }
+})
+
+test("the checked-out PR is marked in its stack box and its bucket, and is re-read only after c and on r", async () => {
+  const b = demoBuckets(repo)
+  let branch = DEMO_HEAD, reads = 0
+  const actions: Actions = { checkout: async () => { branch = "ZiyaoWei/pr-21103"; return "" }, worktree: async () => "" }
+  const readHead = async () => { reads++; return { repo, branch } }
+  let on!: Watcher
+  const watch: Watch = w => { on = w; return () => {} }
+  const s = await testRender(<App repos={[repo]} load={async () => [...stackBuckets(b, demoLayers(repo), DEMO_LOGIN), ...b]} watch={watch} actions={actions} readHead={readHead} />, { width: 120, height: 40 })
+  const line = (text: string) => s.captureCharFrame().split("\n").find(l => l.includes(text))
+  const markedFix = () => [...s.captureCharFrame().matchAll(/➜ ✓  (2\/3 )?fix\(auth\)/g)].map(m => m.index)
+  try {
+    await press(s)
+    const frame = s.captureCharFrame()
+    const marked = markedFix()
+    expect(marked).toHaveLength(2)
+    expect(marked[0]).toBeGreaterThan(frame.indexOf("Stack #20700"))
+    expect(marked[0]).toBeLessThan(frame.indexOf("Stack #21101"))
+    expect(marked[1]).toBeGreaterThan(frame.indexOf("Approved"))
+
+    await press(s, () => s.mockInput.pressKey("t"))
+    expect(line("▸ Stack #20700")).toContain("▸ Stack #20700 3 ➜")
+    expect(markedFix()).toHaveLength(1)
+    await press(s, () => s.mockInput.pressKey("t"))
+    expect(line("▾ Stack #20700")).not.toContain("➜")
+    expect(markedFix()).toHaveLength(2)
+
+    await press(s, () => s.mockInput.pressArrow("down"))
+    await press(s, () => s.mockInput.pressKey("c"))
+    expect(s.captureCharFrame().match(/➜/g)).toHaveLength(1)
+    expect(line("➜")).toContain("3/3 feat: open the upstack blame modal")
+
+    branch = DEMO_HEAD
+    await press(s, () => on.prs([b[0]!.prs[0]!]))
+    await press(s, () => on.refetch())
+    expect(line("➜")).toContain("3/3 feat: open the upstack blame modal")
+    expect(reads).toBe(2)
+    await press(s, () => s.mockInput.pressKey("r"))
+    expect(reads).toBe(3)
+    expect(markedFix()).toHaveLength(2)
+  } finally { s.renderer.destroy() }
+})
+
+test("no marker without a checkout", async () => {
+  const b = demoBuckets(repo)
+  const load = async () => [...stackBuckets(b, demoLayers(repo), DEMO_LOGIN), ...b]
+  for (const readHead of [async () => undefined, undefined]) {
+    const s = await testRender(<App repos={[repo]} load={load} actions={noActions} readHead={readHead} />, { width: 120, height: 40 })
+    try {
+      await press(s)
+      expect(s.captureCharFrame()).not.toContain("➜")
+    } finally { s.renderer.destroy() }
+  }
 })
 
 test("watched changes move PRs at once, survive a lagging reload, and a merge shows under Approved for a while", async () => {

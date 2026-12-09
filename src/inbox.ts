@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { prKey, type Bucket, type PR } from "./data"
-import { byPosition } from "./stacks"
+import { topFirst, withoutStackedDrafts } from "./stacks"
 
 // What a watcher reports; see watchRepos() in poll.ts.
 export interface Watcher {
@@ -20,7 +20,7 @@ const SEARCH_LAG_MS = 2 * 60_000
 const byUpdated = (a: PR, b: PR) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt)
 
 // Puts fresh copies of PRs where they now belong: out of buckets they left, into the ones that
-// accept them, newest first like the searches, or in layer order in a stack box. Buckets without a
+// accept them, newest first like the searches, or top layer first in a stack box. Buckets without a
 // rule only update their copies.
 export function place(buckets: Bucket[], prs: PR[]): Bucket[] {
   if (prs.length === 0) return buckets
@@ -37,7 +37,7 @@ export function place(buckets: Bucket[], prs: PR[]): Bucket[] {
     const listedAll = b.total === undefined || b.total <= b.prs.length
     const newcomers = listedAll ? added.length : added.filter(pr => b.prs.some(o => prKey(o) === prKey(pr))).length
     const total = b.total === undefined ? undefined : b.total - removed + newcomers
-    return { ...b, total, prs: [...kept, ...added].sort(b.stack === undefined ? byUpdated : byPosition) }
+    return { ...b, total, prs: [...kept, ...added].sort(b.stack === undefined ? byUpdated : topFirst) }
   })
 }
 
@@ -145,7 +145,7 @@ export function useInbox(load: (search?: string) => Promise<Bucket[]>, watch?: W
     error: setWatchError,
   }, () => shown.current.flatMap(b => b.prs)), [watch])
 
-  const view = useMemo(() => withJustMerged(buckets, justMerged), [buckets, justMerged])
+  const view = useMemo(() => withJustMerged(withoutStackedDrafts(buckets), justMerged), [buckets, justMerged])
   return {
     buckets: view,
     loading,

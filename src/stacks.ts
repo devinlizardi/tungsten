@@ -1,7 +1,7 @@
 import { prKey, type Bucket, type PR } from "./data"
 import { repoKey, type Repo } from "./repo"
 
-export const byPosition = (a: PR, b: PR) => (a.stack?.position ?? 0) - (b.stack?.position ?? 0)
+export const topFirst = (a: PR, b: PR) => (b.stack?.position ?? 0) - (a.stack?.position ?? 0)
 
 const at = (repo: Repo, n: number) => `${repoKey(repo)}#${n}`
 const unique = (prs: PR[]) => [...new Map(prs.map(pr => [prKey(pr), pr])).values()]
@@ -29,7 +29,7 @@ export function stackBuckets(buckets: Bucket[], layers: PR[], me: string, multi 
   return [...openStacks(buckets)]
     .map(([key, { repo, stack }]) => {
       const accepts = (pr: PR) => !!pr.stack && at(pr.repo, pr.stack.number) === key && listed(pr)
-      const members = prs.filter(accepts).sort(byPosition)
+      const members = prs.filter(accepts).sort(topFirst)
       return {
         bucket: { name: `Stack ${multi ? `${repo.owner}/${repo.name}` : ""}#${stack!.number}`, stack: stack!.number, prs: members, accepts },
         mine: members.some(pr => pr.author.toLowerCase() === me),
@@ -38,4 +38,26 @@ export function stackBuckets(buckets: Bucket[], layers: PR[], me: string, multi 
     })
     .sort((a, b) => Number(b.mine) - Number(a.mine) || b.latest - a.latest)
     .map(s => s.bucket)
+}
+
+// The page format is the one gh stack links to its own stacks.
+export function stackUrl(b: Bucket): string | undefined {
+  const repo = b.prs[0]?.repo
+  return b.stack === undefined || !repo ? undefined : `https://${repo.host}/${repo.owner}/${repo.name}/stack/${b.stack}`
+}
+
+export function withoutStackedDrafts(buckets: Bucket[]): Bucket[] {
+  const stacked = unique(buckets.filter(b => b.stack !== undefined).flatMap(b => b.prs))
+  if (stacked.length === 0) return buckets
+  const keys = new Set(stacked.map(prKey))
+  return buckets.map(b => {
+    if (b.name !== "Drafts") return b
+    const { total, accepts } = b
+    const listed = new Set(b.prs.map(prKey))
+    const prs = b.prs.filter(pr => !keys.has(prKey(pr)))
+    // A paged Drafts' total also counts drafts past its page, and a box can list those.
+    const past = accepts && total !== undefined && total > b.prs.length ? stacked.filter(pr => !listed.has(prKey(pr)) && accepts(pr)).length : 0
+    const inStacks = b.prs.length - prs.length + past
+    return inStacks === 0 ? b : { ...b, prs, inStacks, total: total === undefined ? undefined : total - inStacks }
+  })
 }

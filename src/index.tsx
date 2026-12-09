@@ -4,8 +4,9 @@ import { createRoot } from "@opentui/react"
 import { parseArgs } from "node:util"
 import { App, type Actions } from "./app"
 import { checkoutPr, needsPrompt, openWorktree } from "./checkout"
-import { DEMO_LOGIN, demoBuckets, demoLayers, type PR } from "./data"
+import { DEMO_HEAD, DEMO_LOGIN, demoBuckets, demoLayers, type PR } from "./data"
 import { BUCKETS, bucketIndexes, fetchBuckets, matches, parseSearch } from "./github"
+import { currentBranch, type Head } from "./head"
 import type { Watch } from "./inbox"
 import { watchRepos } from "./poll"
 import { detectRepo, ghHosts, parseRepo, repoKey, repoLabel, type Repo } from "./repo"
@@ -109,4 +110,12 @@ const actions: Actions = {
   worktree: pr => local(pr, () => openWorktree(pr, pr.repo, { run: runGit, tmux: !!process.env.TMUX })),
 }
 
-createRoot(renderer).render(<App repos={repos} load={load} watch={watch} actions={actions} />)
+const readHead = async (): Promise<Head | undefined> => {
+  if (demo) return { repo: repos[0]!, branch: DEMO_HEAD }
+  const repo = here
+  if (!repo) return undefined
+  const branch = await currentBranch(runGit)
+  return branch ? { repo, branch } : undefined
+}
+
+createRoot(renderer).render(<App repos={repos} load={load} watch={watch} actions={actions} readHead={readHead} />)

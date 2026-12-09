@@ -34,6 +34,7 @@ export interface Bucket {
   total?: number // server-side count when only a page of PRs is loaded
   prs: PR[]
   stack?: number // set on a stack's box: the stack's number
+  inStacks?: number // drafts left out because a stack box lists them; see withoutStackedDrafts()
   // Whether a PR belongs here, so one that changes can move in or out without a refetch;
   // see place() in inbox.ts. Without it, changed PRs are only updated where they are.
   accepts?: (pr: PR) => boolean
@@ -58,6 +59,7 @@ export function relativeTime(iso: string, now: Date): string {
 const UNIT_MS: Record<string, number> = { m: 60_000, h: 3600_000, d: 86400_000 }
 
 export const DEMO_LOGIN = "gregoryfoster"
+export const DEMO_HEAD = "gregoryfoster/pr-20673"
 
 type DemoPr = Omit<PR, "url" | "repo" | "branch" | "updatedAt" | "open" | "draft" | "reviewers"> & { updated: string }
 
@@ -95,6 +97,7 @@ export function demoBuckets(...repos: Repo[]): Bucket[] {
     ] },
     { name: "Waiting for reviewers", prs: [] },
     { name: "Drafts", prs: [
+      pr({ number: 21290, title: "wip: denser rows in the queue sidebar", author: "gregoryfoster", state: "draft", ci: "pass", review: "pending", additions: 38, deletions: 12, updated: "2d" }),
       pr({ number: 19965, title: "experiment(pr_perf): explore using cached PRs on pr page", author: "gregoryfoster", state: "draft", ci: "running", review: "fail", additions: 54, deletions: 23, updated: "21d", stack: inStack(20700, AUTH_STACK, 19965) }),
     ] },
     { name: "Open", total: 42, prs: [
