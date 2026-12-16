@@ -46,16 +46,18 @@ export function stackUrl(b: Bucket): string | undefined {
   return b.stack === undefined || !repo ? undefined : `https://${repo.host}/${repo.owner}/${repo.name}/stack/${b.stack}`
 }
 
-export function withoutStackedDrafts(buckets: Bucket[]): Bucket[] {
+const LEAVE_OUT_STACKED = new Set(["Approved", "Waiting for reviewers", "Drafts"])
+
+export function withoutStackedPrs(buckets: Bucket[]): Bucket[] {
   const stacked = unique(buckets.filter(b => b.stack !== undefined).flatMap(b => b.prs))
   if (stacked.length === 0) return buckets
   const keys = new Set(stacked.map(prKey))
   return buckets.map(b => {
-    if (b.name !== "Drafts") return b
+    if (!LEAVE_OUT_STACKED.has(b.name)) return b
     const { total, accepts } = b
     const listed = new Set(b.prs.map(prKey))
     const prs = b.prs.filter(pr => !keys.has(prKey(pr)))
-    // A paged Drafts' total also counts drafts past its page, and a box can list those.
+    // A paged bucket's total also counts PRs past its page, and a box can list those.
     const past = accepts && total !== undefined && total > b.prs.length ? stacked.filter(pr => !listed.has(prKey(pr)) && accepts(pr)).length : 0
     const inStacks = b.prs.length - prs.length + past
     return inStacks === 0 ? b : { ...b, prs, inStacks, total: total === undefined ? undefined : total - inStacks }

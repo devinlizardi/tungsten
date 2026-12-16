@@ -34,7 +34,7 @@ export interface Bucket {
   total?: number // server-side count when only a page of PRs is loaded
   prs: PR[]
   stack?: number // set on a stack's box: the stack's number
-  inStacks?: number // drafts left out because a stack box lists them; see withoutStackedDrafts()
+  inStacks?: number // PRs left out because a stack box lists them; see withoutStackedPrs()
   // Whether a PR belongs here, so one that changes can move in or out without a refetch;
   // see place() in inbox.ts. Without it, changed PRs are only updated where they are.
   accepts?: (pr: PR) => boolean

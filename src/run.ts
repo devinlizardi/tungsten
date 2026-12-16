@@ -8,17 +8,19 @@ export interface RunResult {
 
 // `interactive` marks commands that may prompt (ssh passphrases, git credentials); the caller
 // decides whether they get the terminal or must fail instead, see index.tsx.
-export type Run = (cmd: string, args: string[], opts?: { interactive?: boolean }) => Promise<RunResult>
+export type Run = (cmd: string, args: string[], opts?: { interactive?: boolean; cwd?: string }) => Promise<RunResult>
 
 export interface RunOptions {
   terminal?: boolean // it has the terminal: stdin, and stderr shown as it runs
   noPrompts?: boolean // the app has the terminal: fail rather than prompt on top of it
+  cwd?: string
 }
 
 // Runs a command to completion with its output captured. Spawn failures (say ENOENT) reject.
-export const run = (cmd: string, args: string[], { terminal = false, noPrompts = false }: RunOptions = {}) =>
+export const run = (cmd: string, args: string[], { terminal = false, noPrompts = false, cwd }: RunOptions = {}) =>
   new Promise<RunResult>((resolve, reject) => {
     const child = spawn(cmd, args, {
+      cwd,
       stdio: [terminal ? "inherit" : "ignore", "pipe", "pipe"],
       // A new session has no controlling terminal, so ssh can't open /dev/tty to ask for a
       // passphrase or host key and fails instead. Unlike GIT_SSH_COMMAND, this keeps core.sshCommand.

@@ -30,6 +30,8 @@ export function parseRepo(s: string, fallbackHost = DEFAULT_HOST): Repo {
 // Repos compare case-insensitively, like GitHub's names.
 export const repoKey = (r: Repo) => `${r.host}/${r.owner}/${r.name}`.toLowerCase()
 
+export const repoArg = (r: Repo) => `${r.host}/${r.owner}/${r.name}`
+
 // Like gh, only show the host when it isn't the default.
 export const repoLabel = (r: Repo) =>
   `${r.host === DEFAULT_HOST ? "" : r.host + "/"}${r.owner}/${r.name}`
@@ -146,6 +148,11 @@ export function readRemotes(cwd: string): Remote[] {
     if (remote) remote.resolved = line.slice(space + 1)
   }
   return remotes
+}
+
+export function cloneRepos(dir: string): Repo[] {
+  const repos = readRemotes(dir).flatMap(r => [r.fetchUrl, r.pushUrl]).flatMap(url => (url && parseRemoteUrl(url, sshHostname)) || [])
+  return repos.filter((r, i) => repos.findIndex(o => repoKey(o) === repoKey(r)) === i)
 }
 
 const PRIORITY = ["upstream", "github", "origin"]

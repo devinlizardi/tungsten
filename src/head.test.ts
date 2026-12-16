@@ -30,8 +30,17 @@ test("currentBranch finds no branch on a detached HEAD or when git can't run", a
 
 test("isCheckedOut needs the same repo and the same branch", () => {
   const head = { repo, branch: "feature/x" }
-  expect(isCheckedOut(pr, head)).toBe(true)
-  expect(isCheckedOut({ ...pr, repo: parseRepo("cli/other") }, head)).toBe(false)
-  expect(isCheckedOut({ ...pr, branch: "feature/y" }, head)).toBe(false)
+  expect(isCheckedOut(pr, [head])).toBe(true)
+  expect(isCheckedOut({ ...pr, repo: parseRepo("cli/other") }, [head])).toBe(false)
+  expect(isCheckedOut({ ...pr, branch: "feature/y" }, [head])).toBe(false)
+  expect(isCheckedOut(pr, [])).toBe(false)
   expect(isCheckedOut(pr)).toBe(false)
+})
+
+test("isCheckedOut checks each repo's own head", () => {
+  const other = parseRepo("cli/other")
+  const heads = [{ repo, branch: "feature/x" }, { repo: other, branch: "feature/y" }]
+  expect(isCheckedOut(pr, heads)).toBe(true)
+  expect(isCheckedOut({ ...pr, repo: other, branch: "feature/y" }, heads)).toBe(true)
+  expect(isCheckedOut({ ...pr, repo: other }, heads)).toBe(false)
 })

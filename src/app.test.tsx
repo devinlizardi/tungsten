@@ -1,15 +1,22 @@
 import { expect, test } from "bun:test"
+import { rgbToHex } from "@opentui/core"
 import { testRender } from "@opentui/react/test-utils"
 import { act } from "react"
 import { App, type Actions } from "./app"
 import { DEMO_HEAD, DEMO_LOGIN, demoBuckets, demoLayers, type Bucket, type PR } from "./data"
 import type { Watch, Watcher } from "./inbox"
+import { runningCi } from "./poll"
 import { parseRepo } from "./repo"
 import { stackBuckets } from "./stacks"
 
 const press = async (s: Awaited<ReturnType<typeof testRender>>, fn: () => unknown = () => {}) => {
   await act(async () => { await fn(); await new Promise(r => setTimeout(r, 10)) })
   await s.renderOnce()
+}
+
+const fg = (s: Awaited<ReturnType<typeof testRender>>, text: string) => {
+  const span = s.captureSpans().lines.flatMap(l => l.spans).find(sp => sp.text.includes(text))
+  return span && rgbToHex(span.fg)
 }
 
 // A lone ESC is only reported once the input parser gives up waiting for a longer sequence.
@@ -19,7 +26,7 @@ const escape = async (s: Awaited<ReturnType<typeof testRender>>) => {
 }
 
 const repo = parseRepo("withgraphite/monologue")
-const noActions: Actions = { checkout: async () => "", worktree: async () => "" }
+const noActions: Actions = { checkout: async () => "", worktree: async () => "", rerunFailed: async () => "" }
 
 test("arrows move, t collapses the current bucket, cursor lands on its header", async () => {
   const s = await testRender(<App repos={[repo]} load={async () => demoBuckets(repo)} actions={noActions} />, { width: 110, height: 20 })
@@ -104,11 +111,11 @@ test("a PR listed in two buckets selects and moves from the copy the cursor is o
   } finally { s.renderer.destroy() }
 })
 
-test("footer lists h/l, then / c w between enter and r", async () => {
-  const s = await testRender(<App repos={[repo]} load={async () => demoBuckets(repo)} actions={noActions} />, { width: 110, height: 20 })
+test("footer lists h/l, then / c w f between enter and r", async () => {
+  const s = await testRender(<App repos={[repo]} load={async () => demoBuckets(repo)} actions={noActions} />, { width: 130, height: 20 })
   try {
     await press(s)
-    expect(s.captureCharFrame().trimEnd().split("\n").at(-1)).toMatch(/↑↓ move {3}h\/l section {3}t toggle {3}enter open {3}\/ search {3}c checkout {3}w worktree {3}r refresh {3}q quit/)
+    expect(s.captureCharFrame().trimEnd().split("\n").at(-1)).toMatch(/↑↓ move {3}h\/l section {3}t toggle {3}enter open {3}\/ search {3}c checkout {3}w worktree {3}f rerun failed {3}r refresh {3}q quit/)
   } finally { s.renderer.destroy() }
 })
 
@@ -118,7 +125,7 @@ test("/ types a search that only loads on enter; esc clears it", async () => {
     searches.push(search)
     return search ? [{ name: "Open", prs: demoBuckets(repo)[0]!.prs.slice(1, 2) }] : demoBuckets(repo)
   }
-  const s = await testRender(<App repos={[repo]} load={load} actions={noActions} />, { width: 120, height: 20 })
+  const s = await testRender(<App repos={[repo]} load={load} actions={noActions} />, { width: 140, height: 20 })
   try {
     await press(s)
     await press(s, () => s.mockInput.pressKey("/"))
@@ -266,6 +273,7 @@ test("c and w act on the PR under the cursor and show the outcome", async () => 
       return `Checked out PR #${pr.number}`
     },
     worktree: async pr => { calls.push(`worktree #${pr.number}`); throw new Error("w needs gh 2.98 or newer") },
+    rerunFailed: async () => "",
   }
   const s = await testRender(<App repos={[repo]} load={async () => demoBuckets(repo)} actions={actions} />, { width: 110, height: 20 })
   try {
@@ -286,6 +294,125 @@ test("c and w act on the PR under the cursor and show the outcome", async () => 
     await press(s)
     expect(calls).toEqual(["checkout #21325", "worktree #21324"])
     expect(s.captureCharFrame()).toContain("✗ w needs gh 2.98 or newer")
+  } finally { s.renderer.destroy() }
+})
+
+test("f reruns the PR under the cursor, marks its CI running, and says when there is nothing to do", async () => {
+  const calls: string[] = []
+  let finish!: () => void
+  const actions: Actions = {
+    ...noActions,
+    rerunFailed: async pr => {
+      calls.push(`#${pr.number}`)
+      if (pr.number !== 21325) return { info: `Nothing failed on PR #${pr.number}` }
+      await new Promise<void>(r => (finish = r))
+      return `Rerunning failed jobs in 1 run of PR #${pr.number}`
+    },
+  }
+  const s = await testRender(<App repos={[repo]} load={async () => demoBuckets(repo)} actions={actions} />, { width: 110, height: 20 })
+  const line = (n: number) => s.captureCharFrame().split("\n").find(l => l.includes("│") && l.includes(`#${n}`))!
+  try {
+    await press(s)
+    const before = s.captureCharFrame()
+    await press(s, () => s.mockInput.pressKey("f")) // on a bucket header: nothing to rerun
+    expect(calls).toEqual([])
+    expect(s.captureCharFrame()).toBe(before)
+
+    await press(s, () => s.mockInput.pressArrow("down"))
+    await press(s, () => s.mockInput.pressKey("f"))
+    expect(s.captureCharFrame()).toContain("Looking for failed CI runs on PR #21325…")
+    await press(s, () => s.mockInput.pressKey("f")) // ignored while busy
+    expect(calls).toEqual(["#21325"])
+    await press(s, () => s.mockInput.pressArrow("down"))
+    expect(line(21324)).toContain("▌")
+    await press(s, () => finish())
+    expect(s.captureCharFrame()).toContain("✓ Rerunning failed jobs in 1 run of PR #21325")
+    expect(fg(s, "✓ Rerunning")).toBe("#5fb865")
+    expect(line(21325)).toContain("●")
+    expect(line(21325)).not.toContain("✗")
+    expect(line(21324)).not.toContain("●")
+
+    await press(s, () => s.mockInput.pressKey("f"))
+    await press(s)
+    const frame = s.captureCharFrame()
+    expect(frame).toContain("Nothing failed on PR #21324")
+    expect(frame).not.toContain("✓ Nothing")
+    expect(frame).not.toContain("✗ Nothing")
+    expect(fg(s, "Nothing failed on PR #21324")).toBe("#9a9ba2")
+  } finally { s.renderer.destroy() }
+})
+
+test("f is text in the search prompt", async () => {
+  const calls: string[] = []
+  const actions: Actions = { ...noActions, rerunFailed: async pr => { calls.push(`#${pr.number}`); return "" } }
+  const s = await testRender(<App repos={[repo]} load={async () => demoBuckets(repo)} actions={actions} />, { width: 110, height: 20 })
+  try {
+    await press(s)
+    await press(s, () => s.mockInput.pressArrow("down"))
+    await press(s, () => s.mockInput.pressKey("/"))
+    await press(s, () => s.mockInput.pressKey("f"))
+    expect(s.captureCharFrame()).toContain("/ f")
+    expect(calls).toEqual([])
+  } finally { s.renderer.destroy() }
+})
+
+test("a failed rerun leaves the CI mark alone", async () => {
+  const actions: Actions = { ...noActions, rerunFailed: async () => { throw new Error("HTTP 403") } }
+  const s = await testRender(<App repos={[repo]} load={async () => demoBuckets(repo)} actions={actions} />, { width: 110, height: 20 })
+  try {
+    await press(s)
+    await press(s, () => s.mockInput.pressArrow("down"))
+    await press(s, () => s.mockInput.pressKey("f"))
+    await press(s)
+    const frame = s.captureCharFrame()
+    expect(frame).toContain("✗ HTTP 403")
+    expect(fg(s, "✗ HTTP 403")).toBe("#e5534b")
+    expect(frame.split("\n").find(l => l.includes("│") && l.includes("#21325"))).toContain("✗")
+  } finally { s.renderer.destroy() }
+})
+
+test("f marks every row of the PR running, and the watcher then follows its CI", async () => {
+  const b = demoBuckets(repo)
+  let on!: Watcher, onScreen!: () => PR[]
+  const watch: Watch = (w, shown) => { on = w; onScreen = shown; return () => {} }
+  const actions: Actions = { ...noActions, rerunFailed: async pr => `Rerunning failed jobs in 1 run of PR #${pr.number}` }
+  const s = await testRender(<App repos={[repo]} load={async () => [...stackBuckets(b, demoLayers(repo), DEMO_LOGIN), ...b]} watch={watch} actions={actions} />, { width: 120, height: 40 })
+  const rows = () => s.captureCharFrame().split("\n").filter(l => l.includes("set the location"))
+  try {
+    await press(s)
+    expect(rows()).toHaveLength(2)
+    for (let i = 0; i < 30 && !rows().some(l => l.includes("▌")); i++) await press(s, () => s.mockInput.pressArrow("down"))
+    expect(runningCi(onScreen()).map(pr => pr.number)).not.toContain(21100)
+    await press(s, () => s.mockInput.pressKey("f"))
+    await press(s)
+    expect(rows().every(l => l.includes("●"))).toBe(true)
+    expect(runningCi(onScreen()).map(pr => pr.number)).toContain(21100)
+
+    const fresh = onScreen().find(pr => pr.number === 21100)!
+    await press(s, () => on.prs([{ ...fresh, ci: "pass" }]))
+    expect(rows().every(l => l.includes("✓") && !l.includes("●"))).toBe(true)
+    expect(runningCi(onScreen()).map(pr => pr.number)).not.toContain(21100)
+  } finally { s.renderer.destroy() }
+})
+
+test("f in a multi-repo view marks only the PR of the repo it was pressed in", async () => {
+  const repos = ["acme/app", "acme/app-ios"].map(r => parseRepo(r))
+  const [a, b] = demoBuckets(...repos)[0]!.prs
+  const buckets: Bucket[] = [{ name: "Open", prs: [{ ...a!, number: 7, ci: "fail" }, { ...b!, number: 7, ci: "fail" }] }]
+  const calls: string[] = []
+  const actions: Actions = { ...noActions, rerunFailed: async pr => { calls.push(`${pr.repo.name}#${pr.number}`); return "Rerunning failed jobs in 1 run of PR #7" } }
+  const s = await testRender(<App repos={repos} load={async () => buckets} actions={actions} />, { width: 140, height: 20 })
+  const row = (tag: string) => s.captureCharFrame().split("\n").find(l => l.includes(` ${tag}`))!
+  try {
+    await press(s)
+    await press(s, () => s.mockInput.pressArrow("down"))
+    await press(s, () => s.mockInput.pressArrow("down"))
+    await press(s, () => s.mockInput.pressKey("f"))
+    await press(s)
+    expect(calls).toEqual(["app-ios#7"])
+    expect(row("app-ios#7")).toContain("●")
+    expect(row("app#7")).toContain("✗")
+    expect(row("app#7")).not.toContain("●")
   } finally { s.renderer.destroy() }
 })
 
@@ -397,7 +524,7 @@ test("h and l are typed in the search prompt, then move between the results' sec
 test("stack boxes list layers in order above the buckets and take the usual keys", async () => {
   const b = demoBuckets(repo)
   const calls: number[] = []
-  const actions: Actions = { checkout: async pr => { calls.push(pr.number); return "" }, worktree: async () => "" }
+  const actions: Actions = { checkout: async pr => { calls.push(pr.number); return "" }, worktree: async () => "", rerunFailed: async () => "" }
   const s = await testRender(<App repos={[repo]} load={async () => [...stackBuckets(b, demoLayers(repo), DEMO_LOGIN), ...b]} actions={actions} />, { width: 120, height: 40 })
   try {
     await press(s)
@@ -410,8 +537,9 @@ test("stack boxes list layers in order above the buckets and take the usual keys
     expect(at("3/3 experiment")).toBeLessThan(at("2/3 fix(auth)"))
     expect(at("2/3 fix(auth)")).toBeLessThan(at("1/3 refactor(auth)"))
     expect(at("1/3 refactor(auth)")).toBeLessThan(at("Stack #21101"))
-    expect(frame.match(/fix\(auth\): fix edge case/g)).toHaveLength(2)
+    expect(frame.match(/fix\(auth\): fix edge case/g)).toHaveLength(1)
     expect(frame.match(/2\/3 fix\(auth\)/g)).toHaveLength(1)
+    expect(frame).toContain("Approved 1, 1 in stacks")
     expect(frame).toContain("Drafts 1, 1 in stacks")
     expect(frame.match(/experiment\(pr_perf\)/g)).toHaveLength(1)
 
@@ -463,31 +591,32 @@ test("enter opens a stack's page from its header and a PR from its row, and togg
   } finally { s.renderer.destroy() }
 })
 
-test("the checked-out PR is marked in its stack box and its bucket, and is re-read only after c and on r", async () => {
+test("the checked-out PR is marked in its stack box and in buckets that list it, and is re-read only after c and on r", async () => {
   const b = demoBuckets(repo)
   let branch = DEMO_HEAD, reads = 0
-  const actions: Actions = { checkout: async () => { branch = "ZiyaoWei/pr-21103"; return "" }, worktree: async () => "" }
-  const readHead = async () => { reads++; return { repo, branch } }
+  const actions: Actions = { checkout: async () => { branch = "ZiyaoWei/pr-21103"; return "" }, worktree: async () => "", rerunFailed: async () => "" }
+  const readHeads = async () => { reads++; return [{ repo, branch }] }
   let on!: Watcher
   const watch: Watch = w => { on = w; return () => {} }
-  const s = await testRender(<App repos={[repo]} load={async () => [...stackBuckets(b, demoLayers(repo), DEMO_LOGIN), ...b]} watch={watch} actions={actions} readHead={readHead} />, { width: 120, height: 40 })
+  const s = await testRender(<App repos={[repo]} load={async () => [...stackBuckets(b, demoLayers(repo), DEMO_LOGIN), ...b]} watch={watch} actions={actions} readHeads={readHeads} />, { width: 120, height: 40 })
   const line = (text: string) => s.captureCharFrame().split("\n").find(l => l.includes(text))
   const markedFix = () => [...s.captureCharFrame().matchAll(/➜ ✓  (2\/3 )?fix\(auth\)/g)].map(m => m.index)
   try {
     await press(s)
     const frame = s.captureCharFrame()
     const marked = markedFix()
-    expect(marked).toHaveLength(2)
+    expect(marked).toHaveLength(1)
     expect(marked[0]).toBeGreaterThan(frame.indexOf("Stack #20700"))
     expect(marked[0]).toBeLessThan(frame.indexOf("Stack #21101"))
-    expect(marked[1]).toBeGreaterThan(frame.indexOf("Approved"))
+    expect(frame.slice(frame.indexOf("Approved"))).not.toContain("➜")
 
     await press(s, () => s.mockInput.pressKey("t"))
     expect(line("▸ Stack #20700")).toContain("▸ Stack #20700 3 ➜")
-    expect(markedFix()).toHaveLength(1)
+    expect(markedFix()).toHaveLength(0)
+    expect(line("Approved")).toContain("Approved 1, 1 in stacks")
     await press(s, () => s.mockInput.pressKey("t"))
     expect(line("▾ Stack #20700")).not.toContain("➜")
-    expect(markedFix()).toHaveLength(2)
+    expect(markedFix()).toHaveLength(1)
 
     await press(s, () => s.mockInput.pressArrow("down"))
     await press(s, () => s.mockInput.pressKey("c"))
@@ -501,20 +630,59 @@ test("the checked-out PR is marked in its stack box and its bucket, and is re-re
     expect(reads).toBe(2)
     await press(s, () => s.mockInput.pressKey("r"))
     expect(reads).toBe(3)
-    expect(markedFix()).toHaveLength(2)
+    expect(markedFix()).toHaveLength(1)
+
+    branch = "ZiyaoWei/pr-21100"
+    await press(s, () => s.mockInput.pressKey("r"))
+    expect(reads).toBe(4)
+    const frame2 = s.captureCharFrame()
+    const markedRows = frame2.split("\n").filter(l => l.includes("➜"))
+    expect(markedRows).toHaveLength(2)
+    expect(markedRows.every(l => l.includes("set the location"))).toBe(true)
+    expect(frame2.indexOf("➜")).toBeGreaterThan(frame2.indexOf("Stack #21101"))
+    expect(frame2.lastIndexOf("➜")).toBeGreaterThan(frame2.indexOf("Needs your review"))
   } finally { s.renderer.destroy() }
 })
 
 test("no marker without a checkout", async () => {
   const b = demoBuckets(repo)
   const load = async () => [...stackBuckets(b, demoLayers(repo), DEMO_LOGIN), ...b]
-  for (const readHead of [async () => undefined, undefined]) {
-    const s = await testRender(<App repos={[repo]} load={load} actions={noActions} readHead={readHead} />, { width: 120, height: 40 })
+  for (const readHeads of [async () => [], undefined]) {
+    const s = await testRender(<App repos={[repo]} load={load} actions={noActions} readHeads={readHeads} />, { width: 120, height: 40 })
     try {
       await press(s)
       expect(s.captureCharFrame()).not.toContain("➜")
     } finally { s.renderer.destroy() }
   }
+})
+
+test("a stacked PR moves between the in-stacks counts of Drafts, Waiting for reviewers and Approved, never as a row", async () => {
+  let on!: Watcher
+  const watch: Watch = w => { on = w; return () => {} }
+  const mine = (pr: PR) => pr.open && pr.author === DEMO_LOGIN
+  const rules: Record<string, (pr: PR) => boolean> = {
+    "Approved": pr => mine(pr) && pr.review === "pass",
+    "Waiting for reviewers": pr => mine(pr) && !pr.draft && pr.review === "pending",
+    "Drafts": pr => mine(pr) && pr.draft,
+  }
+  const b = demoBuckets(repo).map(bucket => ({ ...bucket, accepts: rules[bucket.name] }))
+  const s = await testRender(<App repos={[repo]} load={async () => [...stackBuckets(b, demoLayers(repo), DEMO_LOGIN), ...b]} watch={watch} actions={noActions} />, { width: 120, height: 40 })
+  const line = (text: string) => s.captureCharFrame().split("\n").find(l => l.includes(text))
+  const rows = () => s.captureCharFrame().match(/experiment\(pr_perf\)/g)
+  try {
+    await press(s)
+    const draft = b.find(x => x.name === "Drafts")!.prs.find(pr => pr.number === 19965)!
+    const ready = { ...draft, draft: false, state: "review" as const, review: "pending" as const }
+    await press(s, () => on.prs([ready]))
+    expect(line("Waiting for reviewers")).toContain("Waiting for reviewers - 1 in stacks")
+    expect(line("Drafts")).not.toContain("in stacks")
+    expect(rows()).toHaveLength(1)
+
+    await press(s, () => on.prs([{ ...ready, state: "approved", review: "pass" }]))
+    expect(line("Waiting for reviewers")).toContain("Waiting for reviewers - No pull requests")
+    expect(line("Approved")).toContain("Approved 1, 2 in stacks")
+    expect(rows()).toHaveLength(1)
+  } finally { s.renderer.destroy() }
 })
 
 test("watched changes move PRs at once, survive a lagging reload, and a merge shows under Approved for a while", async () => {
