@@ -32,7 +32,7 @@ bun link    # links `tungsten` into ~/.bun/bin; make sure that's on your PATH
 ## Usage
 
 ```bash
-tungsten                 # repo from the current clone's git remotes, like gh
+tungsten                 # the repos in ~/.config/tungsten/repos, else the current clone's repo, like gh
 tungsten -R cli/cli      # or pick one: [HOST/]OWNER/REPO
 tungsten -R cli/cli,cli/go-gh   # or several, listed together (repeating -R works too)
 tungsten --demo          # sample data, no clone or network
@@ -40,6 +40,22 @@ tungsten --demo-multiple # sample data from several repos
 tungsten --show-git-prompt  # let c and w ask for ssh passphrases or credentials
 tungsten --no-watch      # don't poll for changes; r still refreshes
 ```
+
+## Default repos
+
+Without `-R`, tungsten lists the repos in `$XDG_CONFIG_HOME/tungsten/repos`, or
+`~/.config/tungsten/repos` when that isn't set. Each line is a repo in the `[HOST/]OWNER/REPO`
+format, optionally followed by the path of its clone, which is absolute or starts with `~/`.
+Blank lines and lines starting with `#` are ignored.
+
+```
+# repos tungsten lists, and where their clones are
+nytimes/games-phoenix ~/Documents/GitHub/games-phoenix
+nytimes/scoop ~/Documents/GitHub/scoop
+```
+
+`-R` replaces the list, and the paths in the file still apply to the repos it names. Edits to the
+file apply the next time tungsten starts.
 
 ## Buckets
 
@@ -64,8 +80,9 @@ a box when one of its PRs
 in the buckets is open. Its layers that are in no bucket, such as someone else's or merged ones,
 are listed too; closed ones aren't. Your stacks come first, then the most recently updated.
 Enter on a stack's header opens the stack on GitHub; `t` collapses it.
-Drafts a stack box lists aren't repeated under "Drafts"; its header says how many are in stacks.
-The PR whose branch is checked out where tungsten runs is marked with ➜, in its stack box,
+PRs a stack box lists aren't repeated under "Approved", "Waiting for reviewers" or "Drafts"; each header says how many are in stacks.
+The PR whose branch is checked out in its repo's clone (the current folder when it's a clone of
+that repo, else the path in the repos file) is marked with ➜, in its stack box,
 in its buckets, and on its stack's header while the box is collapsed. It's read at startup,
 on `r`, and after `c` or `w`.
 
@@ -92,8 +109,14 @@ are fetched again. It needs only read access to the repos.
 | /              | search                                                                                       |
 | c              | check out PR                                                                                 |
 | w              | open PR worktree                                                                             |
+| f              | rerun the failed jobs of the PR's GitHub Actions runs                                        |
 | r              | refresh                                                                                      |
 | q              | quit                                                                                         |
+
+`f` reruns only the failed jobs of runs that finished on the PR's latest commit, in the PR's
+repo, so it needs write access to that repo's Actions. Runs still going, cancelled runs, runs
+in a fork, and checks from other CI are left alone; the message says when any of those are why
+nothing was rerun. The PR's CI then shows as running, and live updates follow it.
 
 ## Search
 
@@ -108,13 +131,15 @@ also looks through every open PR in the repos shown, in the Open bucket.
 
 ## Checking out
 
-Both keys work from a clone of the PR's repo, and hand the PR to `gh pr checkout`,
+Both keys work in the clone of the PR's repo (see Default repos), and hand the PR to `gh pr checkout`,
 so forks and remotes behave as they do there.
 
-- `c` checks the PR out in the current clone.
+- `c` checks the PR out in that clone.
 - `w` opens the worktree that already has the PR's branch, or creates one at
   `~/worktrees/<repo>/<branch>` (slashes in the branch become dashes). Inside tmux it opens a
   new window there; otherwise it shows the path.
+
+A repo without a usable clone still lists its PRs, and the keys say what's missing.
 
 The app stays on screen while gh works, so git can't prompt: a checkout that needs an ssh
 passphrase, a new host key or a password fails with that error instead. Load the key into

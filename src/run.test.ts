@@ -1,4 +1,6 @@
 import { expect, test } from "bun:test"
+import { realpathSync } from "node:fs"
+import { tmpdir } from "node:os"
 import { run } from "./run"
 
 // Prints the prompt switches and whether the shell leads its own session (sid == pid).
@@ -25,4 +27,9 @@ test.skipIf(process.platform === "win32")("by default the command keeps the app'
 test("run reports exit codes and output, and rejects when the command is missing", async () => {
   expect(await run("sh", ["-c", "echo out; echo err >&2; exit 3"])).toEqual({ code: 3, stdout: "out\n", stderr: "err\n" })
   await expect(run("tungsten-no-such-command", [])).rejects.toMatchObject({ code: "ENOENT" })
+})
+
+test.skipIf(process.platform === "win32")("run starts the command in the given folder", async () => {
+  const cwd = realpathSync(tmpdir())
+  expect((await run("sh", ["-c", "pwd -P"], { cwd })).stdout).toBe(`${cwd}\n`)
 })

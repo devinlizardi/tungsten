@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process"
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { detectRepo, ghHosts, parseRemoteUrl, parseRepo, resolveRepo, type GhHosts, type Remote } from "./repo"
+import { cloneRepos, detectRepo, ghHosts, parseRemoteUrl, parseRepo, resolveRepo, type GhHosts, type Remote } from "./repo"
 
 const repo = (owner: string, name: string, host = "github.com") => ({ host, owner, name })
 const hosts = (over: Partial<GhHosts> = {}): GhHosts => ({ known: ["github.com"], defaultHost: "github.com", source: "default", ...over })
@@ -88,4 +88,18 @@ test("detectRepo reads a real clone's remotes, insteadOf rewrites and gh-resolve
     expect(detectRepo(dir, hosts())).toEqual(repo("me", "app"))
   })
   withTmp(dir => expect(() => detectRepo(dir, hosts())).toThrow(/no git remotes/))
+})
+
+test("cloneRepos lists every repo a clone has a remote for", () => {
+  withTmp(dir => {
+    const git = (...args: string[]) => execFileSync("git", ["-C", dir, ...args])
+    git("init", "-q")
+    // https only: an ssh URL would run `ssh -G`, which the machine's ssh config can redirect.
+    git("remote", "add", "origin", "https://github.com/me/fork.git")
+    git("remote", "set-url", "--push", "origin", "https://github.com/me/pushed.git")
+    git("remote", "add", "upstream", "https://github.com/them/repo.git")
+    git("remote", "add", "upstream-mirror", "https://github.com/Them/Repo")
+    expect(cloneRepos(dir)).toEqual([repo("me", "fork"), repo("me", "pushed"), repo("them", "repo")])
+  })
+  withTmp(dir => expect(cloneRepos(dir)).toEqual([]))
 })

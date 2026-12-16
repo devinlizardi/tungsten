@@ -1,13 +1,11 @@
 import { homedir } from "node:os"
 import { join } from "node:path"
 import type { PR } from "./data"
-import type { Repo } from "./repo"
+import { repoArg, type Repo } from "./repo"
 import type { Run, RunResult } from "./run"
 
 // Both keys delegate to `gh pr checkout`, which already handles forks, remotes and upstream config
 // (cli/cli pkg/cmd/pr/checkout). This module only decides what to ask it for.
-
-const repoArg = (r: Repo) => `${r.host}/${r.owner}/${r.name}`
 
 // ~/worktrees/<repo>/<branch>, with slashes in the branch flattened like the `wa` shell function.
 export const worktreeDir = (repo: Repo, branch: string, home = homedir()) =>

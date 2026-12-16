@@ -13,5 +13,5 @@ export async function currentBranch(run: Run): Promise<string | undefined> {
   return (r?.code === 0 && r.stdout.trim()) || undefined
 }
 
-export const isCheckedOut = (pr: PR, head?: Head) =>
-  !!head && head.branch === pr.branch && repoKey(head.repo) === repoKey(pr.repo)
+export const isCheckedOut = (pr: PR, heads: readonly Head[] = []) =>
+  heads.some(h => h.branch === pr.branch && repoKey(h.repo) === repoKey(pr.repo))

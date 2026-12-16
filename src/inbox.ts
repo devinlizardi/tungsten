@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { prKey, type Bucket, type PR } from "./data"
-import { topFirst, withoutStackedDrafts } from "./stacks"
+import { topFirst, withoutStackedPrs } from "./stacks"
 
 // What a watcher reports; see watchRepos() in poll.ts.
 export interface Watcher {
@@ -136,6 +136,11 @@ export function useInbox(load: (search?: string) => Promise<Bucket[]>, watch?: W
     timers.current.add(timer)
   }
 
+  const markCiRunning = (pr: PR) => {
+    const fresh = findPr(shown.current, prKey(pr)) ?? pr
+    patch([{ ...fresh, ci: "running" }])
+  }
+
   // The watcher outlives renders, so it reaches the latest patch and refresh through refs.
   const live = useRef({ patch, refresh })
   live.current = { patch, refresh }
@@ -145,13 +150,14 @@ export function useInbox(load: (search?: string) => Promise<Bucket[]>, watch?: W
     error: setWatchError,
   }, () => shown.current.flatMap(b => b.prs)), [watch])
 
-  const view = useMemo(() => withJustMerged(withoutStackedDrafts(buckets), justMerged), [buckets, justMerged])
+  const view = useMemo(() => withJustMerged(withoutStackedPrs(buckets), justMerged), [buckets, justMerged])
   return {
     buckets: view,
     loading,
     error: error ?? (watchError && `live updates paused: ${watchError}`),
     search,
     applySearch,
+    markCiRunning,
     refresh: () => refresh(search),
   }
 }

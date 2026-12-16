@@ -59,10 +59,13 @@ function repoTags(repos: Repo[]): (r: Repo) => string {
   return r => (clash(r) ? `${r.owner}/${r.name}` : r.name)
 }
 
-// Each resolves to a success message or rejects with the error to show.
+export type Outcome = string | { info: string }
+
+// Each resolves to a success message or rejects with the error to show; an action may also resolve to { info } when there was nothing to do.
 export interface Actions {
   checkout(pr: PR): Promise<string>
   worktree(pr: PR): Promise<string>
+  rerunFailed(pr: PR): Promise<Outcome>
 }
 
 const printable = (s: string) => s.length > 0 && !/[\x00-\x1f\x7f]/.test(s)
@@ -84,12 +87,12 @@ function countLabel(count: number, inStacks = 0) {
 }
 
 // justMergedMs: how long a PR merged while watching stays listed; tests shorten it.
-export function App({ repos, load, watch, actions, readHead, justMergedMs, openUrl = openInBrowser }: { repos: Repo[]; load: (search?: string) => Promise<Bucket[]>; watch?: Watch; actions: Actions; readHead?: () => Promise<Head | undefined>; justMergedMs?: number; openUrl?: (url: string) => void }) {
+export function App({ repos, load, watch, actions, readHeads, justMergedMs, openUrl = openInBrowser }: { repos: Repo[]; load: (search?: string) => Promise<Bucket[]>; watch?: Watch; actions: Actions; readHeads?: () => Promise<Head[]>; justMergedMs?: number; openUrl?: (url: string) => void }) {
   const renderer = useRenderer()
   const { width } = useTerminalDimensions()
   const now = useNow()
   const scroll = useRef<ScrollBoxRenderable>(null)
-  const { buckets, loading, error, search, applySearch: apply, refresh } = useInbox(load, watch, justMergedMs)
+  const { buckets, loading, error, search, applySearch: apply, markCiRunning, refresh } = useInbox(load, watch, justMergedMs)
   // By name, so a bucket stays collapsed across refreshes and searches that change the bucket list.
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set())
   const [cursorId, setCursorId] = useState<string>()
@@ -101,9 +104,9 @@ export function App({ repos, load, watch, actions, readHead, justMergedMs, openU
   const setInput = (v: string | undefined) => { inputRef.current = v; setInputState(v) }
   const [notice, setNotice] = useState<{ text: string; color: string }>()
   const [busy, setBusy] = useState(false)
-  const [head, setHead] = useState<Head>()
-  const loadHead = () => { readHead?.().then(setHead, () => setHead(undefined)) }
-  useEffect(loadHead, [readHead])
+  const [heads, setHeads] = useState<readonly Head[]>([])
+  const loadHeads = () => { readHeads?.().then(setHeads, () => setHeads([])) }
+  useEffect(loadHeads, [readHeads])
 
   const applySearch = (next: string) => {
     if (!apply(next)) return
@@ -159,14 +162,18 @@ export function App({ repos, load, watch, actions, readHead, justMergedMs, openU
     setCursorId(bucketId(buckets[bucket]!))
   }
 
-  const runAction = (fn: (pr: PR) => Promise<string>, pending: string) => {
+  const runAction = (fn: (pr: PR) => Promise<Outcome>, pending: string, started?: (pr: PR) => void) => {
     if (busy || current?.kind !== "pr") return
+    const pr = current.pr
     setBusy(true)
-    setNotice({ text: `${pending} PR #${current.pr.number}…`, color: C.muted })
-    fn(current.pr)
-      .then(text => setNotice({ text: `✓ ${text}`, color: C.green }),
-        (e: unknown) => setNotice({ text: `✗ ${e instanceof Error ? e.message : String(e)}`, color: C.red }))
-      .finally(() => { setBusy(false); loadHead() })
+    setNotice({ text: `${pending} PR #${pr.number}…`, color: C.muted })
+    fn(pr)
+      .then(out => {
+        if (typeof out !== "string") return setNotice({ text: out.info, color: C.muted })
+        setNotice({ text: `✓ ${out}`, color: C.green })
+        started?.(pr)
+      }, (e: unknown) => setNotice({ text: `✗ ${e instanceof Error ? e.message : String(e)}`, color: C.red }))
+      .finally(() => { setBusy(false); loadHeads() })
   }
 
   useKeyboard(key => {
@@ -214,11 +221,14 @@ export function App({ repos, load, watch, actions, readHead, justMergedMs, openU
       case "w":
         runAction(actions.worktree, "Opening a worktree for")
         break
+      case "f":
+        runAction(actions.rerunFailed, "Looking for failed CI runs on", markCiRunning)
+        break
       case "escape":
         applySearch("")
         break
       case "r":
-        loadHead()
+        loadHeads()
         if (!loading) refresh()
         break
       case "q":
@@ -257,7 +267,7 @@ export function App({ repos, load, watch, actions, readHead, justMergedMs, openU
           const count = b.total ?? b.prs.length
           const open = !collapsed.has(b.name)
           const onHeader = current?.id === bucketId(b)
-          const marked = !open && b.stack !== undefined && b.prs.some(pr => isCheckedOut(pr, head))
+          const marked = !open && b.stack !== undefined && b.prs.some(pr => isCheckedOut(pr, heads))
           return (
             <box
               key={b.name}
@@ -275,7 +285,7 @@ export function App({ repos, load, watch, actions, readHead, justMergedMs, openU
                 </text>
               </box>
               {open && b.prs.map(pr => (
-                <PrRow key={prKey(pr)} id={prId(b, pr)} pr={pr} now={now} lead={b.stack !== undefined && pr.stack ? `${pr.stack.position}/${pr.stack.size}` : undefined} repoTag={multi ? tag(pr.repo) : undefined} authorW={authorW} titleW={titleW} selected={current?.id === prId(b, pr)} checkedOut={isCheckedOut(pr, head)} />
+                <PrRow key={prKey(pr)} id={prId(b, pr)} pr={pr} now={now} lead={b.stack !== undefined && pr.stack ? `${pr.stack.position}/${pr.stack.size}` : undefined} repoTag={multi ? tag(pr.repo) : undefined} authorW={authorW} titleW={titleW} selected={current?.id === prId(b, pr)} checkedOut={isCheckedOut(pr, heads)} />
               ))}
             </box>
           )
@@ -289,7 +299,7 @@ export function App({ repos, load, watch, actions, readHead, justMergedMs, openU
           </text>
         ) : (
           <text fg={C.faint}>
-            {search && <><span fg={C.text}>esc</span> clear search   </>}<span fg={C.text}>↑↓</span> move   <span fg={C.text}>h/l</span> section   <span fg={C.text}>t</span> toggle   <span fg={C.text}>enter</span> open   {!search && <><span fg={C.text}>/</span> search   </>}<span fg={C.text}>c</span> checkout   <span fg={C.text}>w</span> worktree   <span fg={C.text}>r</span> refresh   <span fg={C.text}>q</span> quit
+            {search && <><span fg={C.text}>esc</span> clear search   </>}<span fg={C.text}>↑↓</span> move   <span fg={C.text}>h/l</span> section   <span fg={C.text}>t</span> toggle   <span fg={C.text}>enter</span> open   {!search && <><span fg={C.text}>/</span> search   </>}<span fg={C.text}>c</span> checkout   <span fg={C.text}>w</span> worktree   <span fg={C.text}>f</span> rerun failed   <span fg={C.text}>r</span> refresh   <span fg={C.text}>q</span> quit
           </text>
         )}
       </box>
